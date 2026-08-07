@@ -12,7 +12,9 @@ import {
 } from "@t3tools/contracts";
 
 import {
+  buildPendingUserInputAnswers,
   buildThreadFeed,
+  derivePendingUserInputs,
   deriveThreadFeedPresentation,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
@@ -566,5 +568,132 @@ describe("quiet timeline: nested agents", () => {
     );
     expect(ids).toContain("nested-done");
     expect(ids).not.toContain("shell-done");
+  });
+});
+
+describe("Prime pending dialog input", () => {
+  it("derives a select dialog and preserves its selected value in the response", () => {
+    const pending = derivePendingUserInputs([
+      makeActivity({
+        id: EventId.make("prime-select"),
+        kind: "user-input.requested",
+        summary: "User input requested",
+        createdAt: "2026-08-07T00:00:00.000Z",
+        payload: {
+          requestId: "request-prime-select",
+          kind: "dialog",
+          method: "select",
+          title: "Choose a deployment target",
+          options: ["Preview", "Production"],
+        },
+      }),
+    ])[0];
+
+    expect(pending).toEqual({
+      requestId: "request-prime-select",
+      createdAt: "2026-08-07T00:00:00.000Z",
+      kind: "dialog",
+      method: "select",
+      title: "Choose a deployment target",
+      options: ["Preview", "Production"],
+    });
+    expect(
+      pending &&
+        buildPendingUserInputAnswers(pending, {
+          value: { selectedOptionLabel: "Production" },
+        }),
+    ).toEqual({ value: "Production" });
+  });
+
+  it("derives a confirm dialog and preserves a false confirmation", () => {
+    const pending = derivePendingUserInputs([
+      makeActivity({
+        id: EventId.make("prime-confirm"),
+        kind: "user-input.requested",
+        summary: "User input requested",
+        createdAt: "2026-08-07T00:00:01.000Z",
+        payload: {
+          requestId: "request-prime-confirm",
+          kind: "dialog",
+          method: "confirm",
+          title: "Deploy release",
+          message: "Deploy this build to production?",
+        },
+      }),
+    ])[0];
+
+    expect(pending).toMatchObject({
+      kind: "dialog",
+      method: "confirm",
+      title: "Deploy release",
+      message: "Deploy this build to production?",
+    });
+    expect(
+      pending &&
+        buildPendingUserInputAnswers(pending, {
+          confirmed: { selectedOptionLabel: "false" },
+        }),
+    ).toEqual({ confirmed: false });
+  });
+
+  it("derives an input dialog and preserves its exact text value", () => {
+    const pending = derivePendingUserInputs([
+      makeActivity({
+        id: EventId.make("prime-input"),
+        kind: "user-input.requested",
+        summary: "User input requested",
+        createdAt: "2026-08-07T00:00:02.000Z",
+        payload: {
+          requestId: "request-prime-input",
+          kind: "dialog",
+          method: "input",
+          title: "Release name",
+          placeholder: "v1.0.0",
+        },
+      }),
+    ])[0];
+
+    expect(pending).toMatchObject({
+      kind: "dialog",
+      method: "input",
+      title: "Release name",
+      placeholder: "v1.0.0",
+    });
+    expect(
+      pending &&
+        buildPendingUserInputAnswers(pending, {
+          value: { customAnswer: " release-v1 " },
+        }),
+    ).toEqual({ value: " release-v1 " });
+  });
+
+  it("derives an editor dialog with its multiline prefill as the initial response", () => {
+    const pending = derivePendingUserInputs([
+      makeActivity({
+        id: EventId.make("prime-editor"),
+        kind: "user-input.requested",
+        summary: "User input requested",
+        createdAt: "2026-08-07T00:00:03.000Z",
+        payload: {
+          requestId: "request-prime-editor",
+          kind: "dialog",
+          method: "editor",
+          title: "Edit release notes",
+          placeholder: "Describe the release",
+          prefill: "Added mobile support\nFixed reconnects",
+        },
+      }),
+    ])[0];
+
+    expect(pending).toMatchObject({
+      kind: "dialog",
+      method: "editor",
+      title: "Edit release notes",
+      placeholder: "Describe the release",
+      prefill: "Added mobile support\nFixed reconnects",
+    });
+    expect(pending && buildPendingUserInputAnswers(pending, {})).toEqual({
+      value: "Added mobile support\nFixed reconnects",
+    });
   });
 });

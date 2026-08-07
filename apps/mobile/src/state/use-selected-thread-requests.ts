@@ -1,7 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useCallback, useMemo, useState } from "react";
 
-import { ApprovalRequestId, type ProviderApprovalDecision } from "@t3tools/contracts";
+import {
+  ApprovalRequestId,
+  type ProviderApprovalDecision,
+  type ProviderUserInputAnswers,
+} from "@t3tools/contracts";
 import { Atom } from "effect/unstable/reactivity";
 
 import { threadEnvironment } from "../state/threads";
@@ -93,7 +97,7 @@ export function useSelectedThreadRequests() {
         ] ?? {})
       : {};
   const activePendingUserInputAnswers = activePendingUserInput
-    ? buildPendingUserInputAnswers(activePendingUserInput.questions, activePendingUserInputDrafts)
+    ? buildPendingUserInputAnswers(activePendingUserInput, activePendingUserInputDrafts)
     : null;
 
   const onSelectUserInputOption = useCallback(
@@ -141,30 +145,34 @@ export function useSelectedThreadRequests() {
     [respondToApproval, selectedThreadShell],
   );
 
-  const onSubmitUserInput = useCallback(async () => {
-    if (!selectedThreadShell || !activePendingUserInput || !activePendingUserInputAnswers) {
-      return;
-    }
+  const onSubmitUserInput = useCallback(
+    async (answersOverride?: ProviderUserInputAnswers) => {
+      const answers = answersOverride ?? activePendingUserInputAnswers;
+      if (!selectedThreadShell || !activePendingUserInput || !answers) {
+        return;
+      }
 
-    setRespondingUserInputId(activePendingUserInput.requestId);
-    const result = await respondToUserInput({
-      environmentId: selectedThreadShell.environmentId,
-      input: {
-        threadId: selectedThreadShell.id,
-        requestId: activePendingUserInput.requestId,
-        answers: activePendingUserInputAnswers,
-      },
-    });
-    setRespondingUserInputId((current) =>
-      current === activePendingUserInput.requestId ? null : current,
-    );
-    return result;
-  }, [
-    activePendingUserInput,
-    activePendingUserInputAnswers,
-    respondToUserInput,
-    selectedThreadShell,
-  ]);
+      setRespondingUserInputId(activePendingUserInput.requestId);
+      const result = await respondToUserInput({
+        environmentId: selectedThreadShell.environmentId,
+        input: {
+          threadId: selectedThreadShell.id,
+          requestId: activePendingUserInput.requestId,
+          answers,
+        },
+      });
+      setRespondingUserInputId((current) =>
+        current === activePendingUserInput.requestId ? null : current,
+      );
+      return result;
+    },
+    [
+      activePendingUserInput,
+      activePendingUserInputAnswers,
+      respondToUserInput,
+      selectedThreadShell,
+    ],
+  );
 
   return {
     activePendingApproval,

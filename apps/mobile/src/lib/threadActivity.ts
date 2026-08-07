@@ -25,6 +25,61 @@ export interface PendingUserInput {
   readonly questions: ReadonlyArray<UserInputQuestion>;
 }
 
+export interface PendingSelectUserInputDialog {
+  readonly requestId: ApprovalRequestId;
+  readonly createdAt: string;
+  readonly kind: "dialog";
+  readonly method: "select";
+  readonly title: string;
+  readonly options: ReadonlyArray<string>;
+  readonly timeoutMs?: number;
+}
+
+export interface PendingConfirmUserInputDialog {
+  readonly requestId: ApprovalRequestId;
+  readonly createdAt: string;
+  readonly kind: "dialog";
+  readonly method: "confirm";
+  readonly title: string;
+  readonly message: string;
+  readonly timeoutMs?: number;
+}
+
+export interface PendingInputUserInputDialog {
+  readonly requestId: ApprovalRequestId;
+  readonly createdAt: string;
+  readonly kind: "dialog";
+  readonly method: "input";
+  readonly title: string;
+  readonly placeholder?: string;
+  readonly timeoutMs?: number;
+}
+
+export interface PendingEditorUserInputDialog {
+  readonly requestId: ApprovalRequestId;
+  readonly createdAt: string;
+  readonly kind: "dialog";
+  readonly method: "editor";
+  readonly title: string;
+  readonly placeholder?: string;
+  readonly prefill?: string;
+  readonly timeoutMs?: number;
+}
+
+export type PendingUserInputDialog =
+  | PendingSelectUserInputDialog
+  | PendingConfirmUserInputDialog
+  | PendingInputUserInputDialog
+  | PendingEditorUserInputDialog;
+
+type WithoutPendingRequestMetadata<T> = T extends PendingUserInputDialog
+  ? Omit<T, "requestId" | "createdAt">
+  : never;
+
+export type PendingUserInputDialogPayload = WithoutPendingRequestMetadata<PendingUserInputDialog>;
+
+export type PendingUserInputRequest = PendingUserInput | PendingUserInputDialog;
+
 export interface PendingUserInputDraftAnswer {
   readonly selectedOptionLabel?: string;
   readonly customAnswer?: string;
@@ -217,6 +272,50 @@ function parseUserInputQuestions(
     .filter((question): question is UserInputQuestion => question !== null);
 
   return parsed.length > 0 ? parsed : null;
+}
+
+function parseUserInputDialog(
+  payload: Record<string, unknown> | null,
+): PendingUserInputDialogPayload | null {
+  if (payload?.kind !== "dialog" || typeof payload.title !== "string") {
+    return null;
+  }
+  const timeout = typeof payload.timeoutMs === "number" ? { timeoutMs: payload.timeoutMs } : {};
+  if (
+    payload.method === "select" &&
+    Array.isArray(payload.options) &&
+    payload.options.every((option) => typeof option === "string")
+  ) {
+    return {
+      kind: "dialog",
+      method: "select",
+      title: payload.title,
+      options: payload.options,
+      ...timeout,
+    };
+  }
+  if (payload.method === "confirm" && typeof payload.message === "string") {
+    return {
+      kind: "dialog",
+      method: "confirm",
+      title: payload.title,
+      message: payload.message,
+      ...timeout,
+    };
+  }
+  if (payload.method === "input" || payload.method === "editor") {
+    return {
+      kind: "dialog",
+      method: payload.method,
+      title: payload.title,
+      ...(typeof payload.placeholder === "string" ? { placeholder: payload.placeholder } : {}),
+      ...(payload.method === "editor" && typeof payload.prefill === "string"
+        ? { prefill: payload.prefill }
+        : {}),
+      ...timeout,
+    };
+  }
+  return null;
 }
 
 function normalizeDraftAnswer(value: string | undefined): string | null {
@@ -1381,8 +1480,8 @@ export function derivePendingApprovals(
 
 export function derivePendingUserInputs(
   sortedActivities: ReadonlyArray<OrchestrationThreadActivity>,
-): PendingUserInput[] {
-  const openByRequestId = new Map<ApprovalRequestId, PendingUserInput>();
+): PendingUserInputRequest[] {
+  const openByRequestId = new Map<ApprovalRequestId, PendingUserInputRequest>();
 
   for (const activity of sortedActivities) {
     const payload =
@@ -1393,6 +1492,15 @@ export function derivePendingUserInputs(
     const detail = typeof payload?.detail === "string" ? payload.detail : undefined;
 
     if (activity.kind === "user-input.requested" && requestId) {
+      const dialog = parseUserInputDialog(payload);
+      if (dialog) {
+        openByRequestId.set(requestId, {
+          requestId,
+          createdAt: activity.createdAt,
+          ...dialog,
+        });
+        continue;
+      }
       const questions = parseUserInputQuestions(payload);
       if (!questions) {
         continue;
@@ -1435,9 +1543,30 @@ export function setPendingUserInputCustomAnswer(
 }
 
 export function buildPendingUserInputAnswers(
-  questions: ReadonlyArray<UserInputQuestion>,
+  pendingUserInput: PendingUserInputRequest | ReadonlyArray<UserInputQuestion>,
   draftAnswers: Record<string, PendingUserInputDraftAnswer>,
-): Record<string, string> | null {
+): Record<string, unknown> | null {
+  const isQuestionArray = Array.isArray(pendingUserInput);
+  if (!isQuestionArray && "kind" in pendingUserInput) {
+    if (pendingUserInput.method === "select") {
+      const value = normalizeDraftAnswer(draftAnswers.value?.selectedOptionLabel);
+      return value ? { value } : null;
+    }
+    if (pendingUserInput.method === "input") {
+      return { value: draftAnswers.value?.customAnswer ?? "" };
+    }
+    if (pendingUserInput.method === "editor") {
+      return { value: draftAnswers.value?.customAnswer ?? pendingUserInput.prefill ?? "" };
+    }
+    const confirmed = draftAnswers.confirmed?.selectedOptionLabel;
+    if (confirmed === "true") return { confirmed: true };
+    if (confirmed === "false") return { confirmed: false };
+    return null;
+  }
+
+  const questions: ReadonlyArray<UserInputQuestion> = isQuestionArray
+    ? (pendingUserInput as ReadonlyArray<UserInputQuestion>)
+    : (pendingUserInput as PendingUserInput).questions;
   const answers: Record<string, string> = {};
 
   for (const question of questions) {

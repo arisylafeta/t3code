@@ -67,6 +67,7 @@ import {
   providerOptionsConfigurationLabel,
   resolveProviderOptionDescriptors,
 } from "../../lib/providerOptions";
+import { buildRuntimeModeMenuAction, runtimeModeFromMenuEvent } from "../../lib/runtimeModeOptions";
 import { useComposerPathSearch } from "../../state/use-composer-path-search";
 import { ComposerCommandPopover, type ComposerCommandItem } from "./ComposerCommandPopover";
 
@@ -614,31 +615,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
   const optionsMenuActions = useMemo(
     () => [
       ...buildProviderOptionMenuActions(providerOptionDescriptors),
-      {
-        id: "options-runtime",
-        title: "Runtime",
-        subtitle:
-          currentRuntimeMode === "approval-required"
-            ? "Approve actions"
-            : currentRuntimeMode === "auto-accept-edits"
-              ? "Auto-accept edits"
-              : currentRuntimeMode === "auto"
-                ? "Auto"
-                : "Full access",
-        subactions: [
-          { id: "options:runtime:approval-required", title: "Approve actions" },
-          { id: "options:runtime:auto-accept-edits", title: "Auto-accept edits" },
-          { id: "options:runtime:auto", title: "Auto" },
-          { id: "options:runtime:full-access", title: "Full access" },
-        ].map((option) => {
-          const value = option.id.replace("options:runtime:", "");
-          return {
-            id: option.id,
-            title: option.title,
-            state: currentRuntimeMode === value ? ("on" as const) : undefined,
-          };
-        }),
-      },
+      buildRuntimeModeMenuAction(currentRuntimeMode, selectedProviderStatus?.supportedRuntimeModes),
       {
         id: "options-interaction",
         title: "Interaction",
@@ -656,7 +633,12 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
         }),
       },
     ],
-    [currentInteractionMode, currentRuntimeMode, providerOptionDescriptors],
+    [
+      currentInteractionMode,
+      currentRuntimeMode,
+      providerOptionDescriptors,
+      selectedProviderStatus?.supportedRuntimeModes,
+    ],
   );
 
   // ── Menu handlers ────────────────────────────────────────
@@ -680,8 +662,11 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
       });
       return;
     }
-    if (event.startsWith("options:runtime:")) {
-      const runtimeMode = event.slice("options:runtime:".length) as RuntimeMode;
+    const runtimeMode = runtimeModeFromMenuEvent(
+      event,
+      selectedProviderStatus?.supportedRuntimeModes,
+    );
+    if (runtimeMode) {
       props.onUpdateRuntimeMode(runtimeMode);
       return;
     }

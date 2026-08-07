@@ -34,6 +34,7 @@ import {
   providerOptionsConfigurationLabel,
   resolveProviderOptionDescriptors,
 } from "../../lib/providerOptions";
+import { buildRuntimeModeMenuAction, runtimeModeFromMenuEvent } from "../../lib/runtimeModeOptions";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import {
   clearComposerDraftContent,
@@ -556,35 +557,14 @@ export function NewTaskDraftScreen(props: {
       }),
     [flow.selectedModel?.options, flow.selectedModelOption?.capabilities],
   );
+  const selectedSupportedRuntimeModes = selectedEnvironmentServerConfig?.providers.find(
+    (provider) => provider.instanceId === flow.selectedModel?.instanceId,
+  )?.supportedRuntimeModes;
 
   const optionsMenuActions = useMemo(
     () => [
       ...buildProviderOptionMenuActions(providerOptionDescriptors),
-      {
-        id: "options-runtime",
-        title: "Runtime",
-        subtitle:
-          flow.runtimeMode === "approval-required"
-            ? "Approve actions"
-            : flow.runtimeMode === "auto-accept-edits"
-              ? "Auto-accept edits"
-              : flow.runtimeMode === "auto"
-                ? "Auto"
-                : "Full access",
-        subactions: [
-          { id: "options:runtime:approval-required", title: "Approve actions" },
-          { id: "options:runtime:auto-accept-edits", title: "Auto-accept edits" },
-          { id: "options:runtime:auto", title: "Auto" },
-          { id: "options:runtime:full-access", title: "Full access" },
-        ].map((option) => {
-          const value = option.id.replace("options:runtime:", "");
-          return {
-            id: option.id,
-            title: option.title,
-            state: flow.runtimeMode === value ? ("on" as const) : undefined,
-          };
-        }),
-      },
+      buildRuntimeModeMenuAction(flow.runtimeMode, selectedSupportedRuntimeModes),
       {
         id: "options-interaction",
         title: "Interaction",
@@ -602,7 +582,12 @@ export function NewTaskDraftScreen(props: {
         }),
       },
     ],
-    [flow.interactionMode, flow.runtimeMode, providerOptionDescriptors],
+    [
+      flow.interactionMode,
+      flow.runtimeMode,
+      providerOptionDescriptors,
+      selectedSupportedRuntimeModes,
+    ],
   );
 
   const workspaceMenuActions = useMemo(() => {
@@ -711,10 +696,9 @@ export function NewTaskDraftScreen(props: {
       flow.setSelectedModelOptions(providerOptions);
       return;
     }
-    if (event.startsWith("options:runtime:")) {
-      flow.setRuntimeMode(
-        event.slice("options:runtime:".length) as Parameters<typeof flow.setRuntimeMode>[0],
-      );
+    const runtimeMode = runtimeModeFromMenuEvent(event, selectedSupportedRuntimeModes);
+    if (runtimeMode) {
+      flow.setRuntimeMode(runtimeMode);
       return;
     }
     if (event.startsWith("options:interaction:")) {
