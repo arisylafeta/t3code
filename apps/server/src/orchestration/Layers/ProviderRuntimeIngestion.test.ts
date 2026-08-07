@@ -3430,6 +3430,15 @@ describe("ProviderRuntimeIngestion", () => {
       (activity: ProviderRuntimeTestActivity) => activity.id === "evt-user-input-requested",
     );
     expect(requested?.kind).toBe("user-input.requested");
+    expect(requested?.payload).toMatchObject({
+      requestId: "req-user-input-1",
+      questions: [
+        {
+          id: "sandbox_mode",
+          question: "Which mode should be used?",
+        },
+      ],
+    });
 
     const resolved = thread.activities.find(
       (activity: ProviderRuntimeTestActivity) => activity.id === "evt-user-input-resolved",

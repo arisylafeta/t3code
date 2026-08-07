@@ -461,7 +461,10 @@ export const UserInputQuestion = Schema.Struct({
 export type UserInputQuestion = typeof UserInputQuestion.Type;
 
 const UserInputQuestionsRequestedPayload = Schema.Struct({
-  kind: Schema.optional(Schema.Literal("questions")),
+  kind: Schema.Literal("questions").pipe(
+    Schema.optional,
+    Schema.withDecodingDefault(Effect.succeed("questions" as const)),
+  ),
   questions: Schema.Array(UserInputQuestion),
 });
 
@@ -470,6 +473,7 @@ const UserInputSelectDialogRequestedPayload = Schema.Struct({
   method: Schema.Literal("select"),
   title: TrimmedNonEmptyStringSchema,
   options: Schema.Array(TrimmedNonEmptyStringSchema),
+  questions: Schema.Array(UserInputQuestion).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   timeoutMs: Schema.optional(NonNegativeInt),
 });
 
@@ -478,6 +482,7 @@ const UserInputConfirmDialogRequestedPayload = Schema.Struct({
   method: Schema.Literal("confirm"),
   title: TrimmedNonEmptyStringSchema,
   message: TrimmedNonEmptyStringSchema,
+  questions: Schema.Array(UserInputQuestion).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   timeoutMs: Schema.optional(NonNegativeInt),
 });
 
@@ -487,6 +492,7 @@ const UserInputTextDialogRequestedPayload = Schema.Struct({
   title: TrimmedNonEmptyStringSchema,
   placeholder: Schema.optional(TrimmedNonEmptyStringSchema),
   prefill: Schema.optional(Schema.String),
+  questions: Schema.Array(UserInputQuestion).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   timeoutMs: Schema.optional(NonNegativeInt),
 });
 

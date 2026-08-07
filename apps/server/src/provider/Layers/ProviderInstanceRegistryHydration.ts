@@ -64,7 +64,8 @@ import { ProviderInstanceRegistryMutableLayer } from "./ProviderInstanceRegistry
  *   1. Copy all explicit `settings.providerInstances` entries verbatim.
  *   2. For each built-in driver whose `defaultInstanceIdForDriver(id)` key
  *      is *not* already in the explicit map, synthesize an entry from the
- *      matching legacy `settings.providers.<kind>` blob.
+ *      matching legacy `settings.providers.<kind>` blob when one exists,
+ *      otherwise from the driver's default config.
  *
  * The returned map is the input the registry consumes; pure & exported
  * separately so the hydration logic can be exercised by unit tests
@@ -83,20 +84,15 @@ export const deriveProviderInstanceConfigMap = (
       continue;
     }
 
-    // Only built-in drivers have a legacy mirror; the registry's
-    // `providers` struct is keyed on the same literal slug as
-    // `driverKind`. Access is dynamic (the driver kind is a branded string),
-    // but it's constrained to `keyof settings.providers` by the union of
-    // built-in driver kinds.
+    // Older built-in drivers have a legacy mirror in `providers`; newer
+    // drivers can participate directly through their own default config.
+    // Access remains dynamic because `driverKind` is a branded string.
     const legacyKey = driver.driverKind as keyof ServerSettings["providers"];
     const legacyConfig = settings.providers[legacyKey];
-    if (legacyConfig === undefined) {
-      continue;
-    }
 
     merged[instanceId] = {
       driver: driver.driverKind,
-      config: legacyConfig,
+      config: legacyConfig ?? driver.defaultConfig(),
     };
   }
 

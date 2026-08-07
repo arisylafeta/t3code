@@ -509,7 +509,7 @@ export function runtimeEventToActivities(
           summary: "User input requested",
           payload: {
             ...(event.requestId ? { requestId: event.requestId } : {}),
-            questions: event.payload.questions,
+            ...event.payload,
           },
           turnId: toTurnId(event.turnId) ?? null,
           ...maybeSequence,

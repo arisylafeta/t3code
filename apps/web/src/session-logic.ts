@@ -129,7 +129,9 @@ type PendingUserInputContent =
       kind?: "questions";
       questions: ReadonlyArray<UserInputQuestion>;
     }
-  | Extract<UserInputRequestedPayload, { readonly kind: "dialog" }>;
+  | StripDialogQuestions<Extract<UserInputRequestedPayload, { readonly kind: "dialog" }>>;
+
+type StripDialogQuestions<T> = T extends unknown ? Omit<T, "questions"> : never;
 
 export type PendingUserInput = PendingUserInputBase & PendingUserInputContent;
 
