@@ -47,6 +47,23 @@ function assistantMessage(text: string) {
   };
 }
 
+function assistantError(message: string) {
+  return {
+    ...assistantMessage(""),
+    content: [],
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: "error",
+    errorMessage: message,
+  };
+}
+
 function completePrompt(text = "hello from Prime RPC") {
   const message = assistantMessage(text);
   send({ type: "message_start", message: assistantMessage("") });
@@ -152,6 +169,13 @@ function handle(command: Record<string, unknown>): void {
         data: {
           models: [
             {
+              id: "gpt-5.1",
+              name: "GPT-5.1",
+              provider: "openai-codex",
+              reasoning: true,
+              input: ["text", "image"],
+            },
+            {
               id: "gpt-5.6-sol",
               name: "GPT-5.6 Sol",
               provider: "openai-codex",
@@ -214,6 +238,21 @@ function handle(command: Record<string, unknown>): void {
       }
       if (command.message === "exit process") {
         process.exit(17);
+      }
+      if (command.message === "fail prompt") {
+        const message = assistantError("Prime model rejected the request.");
+        send({ type: "message_start", message });
+        send({ type: "message_end", message });
+        send({ type: "agent_end", messages: [message] });
+        return;
+      }
+      if (command.message === "recover prompt") {
+        const failure = assistantError("Prime transient failure.");
+        const success = assistantMessage("Prime recovered.");
+        send({ type: "message_start", message: success });
+        send({ type: "message_end", message: success });
+        send({ type: "agent_end", messages: [failure, success] });
+        return;
       }
       completePrompt(process.env.T3_PRIME_MOCK_PROMPT_RESPONSE ?? "hello from Prime RPC");
       return;

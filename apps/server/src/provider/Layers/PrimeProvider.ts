@@ -31,6 +31,7 @@ const DRIVER = ProviderDriverKind.make("prime");
 const EMPTY_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const VERSION_TIMEOUT = 4_000;
 const RPC_TIMEOUT = 15_000;
+const PREFERRED_PRIME_MODEL_SLUGS = ["openai-codex::gpt-5.6-sol", "openai-codex::gpt-5.4"] as const;
 
 const PrimeModelsResponse = Schema.Struct({
   models: Schema.Array(
@@ -63,6 +64,31 @@ const withRuntimeModes = (snapshot: ServerProviderDraft): ServerProviderDraft =>
   supportedRuntimeModes: ["approval-required", "full-access"],
 });
 
+function withPrimeDefaultModel(
+  models: ReadonlyArray<ServerProviderModel>,
+  settings: PrimeSettings,
+): ReadonlyArray<ServerProviderModel> {
+  if (models.length === 0) return models;
+  const configured = settings.model.trim();
+  const configuredSlug = configured
+    ? settings.provider
+      ? encodePrimeModelSlug(settings.provider, configured)
+      : configured
+    : undefined;
+  const defaultSlug =
+    (configuredSlug && models.some((model) => model.slug === configuredSlug)
+      ? configuredSlug
+      : undefined) ??
+    PREFERRED_PRIME_MODEL_SLUGS.find((slug) => models.some((model) => model.slug === slug)) ??
+    models[0]!.slug;
+  return models.map((model) => {
+    if (model.slug === defaultSlug) return { ...model, isDefault: true };
+    if (!model.isDefault) return model;
+    const { isDefault: _isDefault, ...rest } = model;
+    return rest;
+  });
+}
+
 const modelsFromSettings = (settings: PrimeSettings): ReadonlyArray<ServerProviderModel> => {
   const configured = settings.model.trim();
   const builtIn = configured
@@ -77,7 +103,10 @@ const modelsFromSettings = (settings: PrimeSettings): ReadonlyArray<ServerProvid
         } satisfies ServerProviderModel,
       ]
     : [];
-  return providerModelsFromSettings(builtIn, settings.customModels, EMPTY_CAPABILITIES);
+  return withPrimeDefaultModel(
+    providerModelsFromSettings(builtIn, settings.customModels, EMPTY_CAPABILITIES),
+    settings,
+  );
 };
 
 export const buildInitialPrimeProviderSnapshot = Effect.fn("buildInitialPrimeProviderSnapshot")(
@@ -252,7 +281,10 @@ export const checkPrimeProviderStatus = Effect.fn("checkPrimeProviderStatus")(fu
       },
       enabled: true,
       checkedAt,
-      models: providerModelsFromSettings(discovered, settings.customModels, EMPTY_CAPABILITIES),
+      models: withPrimeDefaultModel(
+        providerModelsFromSettings(discovered, settings.customModels, EMPTY_CAPABILITIES),
+        settings,
+      ),
       probe: {
         installed: true,
         version,

@@ -119,6 +119,11 @@ const PrimeUsageMessage = Schema.Struct({
     cost: Schema.optional(Schema.Unknown),
   }),
 });
+const PrimeAssistantOutcome = Schema.Struct({
+  role: Schema.Literal("assistant"),
+  stopReason: Schema.optional(Schema.NullOr(Schema.String)),
+  errorMessage: Schema.optional(Schema.String),
+});
 const PrimeAgentEnd = Schema.Struct({
   type: Schema.Literal("agent_end"),
   messages: Schema.Array(Schema.Unknown),
@@ -172,6 +177,7 @@ const decodeToolExecutionStart = Schema.decodeUnknownExit(PrimeToolExecutionStar
 const decodeToolExecutionUpdate = Schema.decodeUnknownExit(PrimeToolExecutionUpdate);
 const decodeToolExecutionEnd = Schema.decodeUnknownExit(PrimeToolExecutionEnd);
 const decodeUsageMessage = Schema.decodeUnknownExit(PrimeUsageMessage);
+const decodeAssistantOutcome = Schema.decodeUnknownExit(PrimeAssistantOutcome);
 const decodeAgentEnd = Schema.decodeUnknownExit(PrimeAgentEnd);
 const decodeProcessExit = Schema.decodeUnknownExit(PrimeProcessExit);
 const decodeAgentSettled = Schema.decodeUnknownExit(PrimeAgentSettled);
@@ -185,6 +191,24 @@ type PendingPrimeRequest =
       readonly primeRequestId: string;
       readonly method: "select" | "confirm" | "input" | "editor";
     };
+
+function primeFailureFromMessages(
+  messages: ReadonlyArray<unknown>,
+): { readonly stopReason: string; readonly errorMessage: string } | undefined {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const decoded = decodeAssistantOutcome(messages[index]);
+    if (Exit.isFailure(decoded)) continue;
+    const errorMessage = decoded.value.errorMessage?.trim();
+    if (decoded.value.stopReason === "error" || errorMessage) {
+      return {
+        stopReason: decoded.value.stopReason?.trim() || "error",
+        errorMessage: errorMessage || "Prime Agent reported an assistant error.",
+      };
+    }
+    return undefined;
+  }
+  return undefined;
+}
 
 interface PrimeSessionContext {
   readonly threadId: ThreadId;
@@ -325,6 +349,7 @@ export function makePrimeAdapter(settings: PrimeSettings, options?: PrimeAdapter
         const settled = decodeAgentSettled(raw);
         if (Exit.isSuccess(settled) && settled.value.turnId === String(turnId)) {
           const messages = ctx.latestAgentEndMessages ?? [];
+          const failure = primeFailureFromMessages(messages);
           const completedAt = yield* nowIso;
           for (const [requestId, pending] of ctx.pendingRequests) {
             if (pending.kind !== "dialog") continue;
@@ -348,7 +373,12 @@ export function makePrimeAdapter(settings: PrimeSettings, options?: PrimeAdapter
           const { activeTurnId: _activeTurnId, ...readySession } = ctx.session;
           ctx.activeTurnId = undefined;
           ctx.settlementPending = false;
-          ctx.session = { ...readySession, status: "ready", updatedAt: completedAt };
+          ctx.session = {
+            ...readySession,
+            status: "ready",
+            updatedAt: completedAt,
+            ...(failure ? { lastError: failure.errorMessage } : {}),
+          };
           const usage = messages.reduce<(typeof PrimeUsageMessage.Type)["usage"] | undefined>(
             (latest, message) => {
               const decoded = decodeUsageMessage(message);
@@ -364,8 +394,9 @@ export function makePrimeAdapter(settings: PrimeSettings, options?: PrimeAdapter
             threadId: ctx.threadId,
             turnId,
             payload: {
-              state: "completed",
-              stopReason: "stop",
+              state: failure ? "failed" : "completed",
+              stopReason: failure?.stopReason ?? "stop",
+              ...(failure ? { errorMessage: failure.errorMessage } : {}),
               ...(usage ? { usage } : {}),
             },
             raw: { source: "prime.rpc", messageType: "agent_settled", payload: raw },

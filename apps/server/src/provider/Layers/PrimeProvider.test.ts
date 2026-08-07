@@ -43,11 +43,15 @@ it.layer(testLayer)("PrimeProvider", (it) => {
       assert.equal(snapshot.status, "ready");
       assert.equal(snapshot.version, "0.7.0");
       assert.deepEqual(snapshot.supportedRuntimeModes, ["approval-required", "full-access"]);
-      assert.deepInclude(snapshot.models[0], {
-        slug: "openai-codex::gpt-5.6-sol",
-        name: "GPT-5.6 Sol · openai-codex",
-        isCustom: false,
-      });
+      assert.deepInclude(
+        snapshot.models.find((model) => model.isDefault),
+        {
+          slug: "openai-codex::gpt-5.6-sol",
+          name: "GPT-5.6 Sol · openai-codex",
+          isCustom: false,
+          isDefault: true,
+        },
+      );
     }),
   );
 });

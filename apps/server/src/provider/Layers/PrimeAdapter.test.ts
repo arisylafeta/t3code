@@ -144,6 +144,83 @@ it.layer(primeAdapterTestLayer)("PrimeAdapter", (it) => {
     }),
   );
 
+  it.effect("reports Prime assistant errors as failed turns", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig;
+      const binaryPath = yield* Effect.promise(makeMockPrimeWrapper);
+      const adapter = yield* makePrimeAdapter(
+        decodePrimeSettings({
+          binaryPath,
+          sessionDir: NodePath.join(config.stateDir, "prime-error-sessions"),
+          daemonSocket: NodePath.join(config.stateDir, "prime-error-daemon.sock"),
+        }),
+      );
+      const threadId = ThreadId.make("prime-error-thread");
+      const completed = yield* Deferred.make<ProviderRuntimeEvent>();
+      yield* adapter.streamEvents.pipe(
+        Stream.runForEach((event) =>
+          event.type === "turn.completed" ? Deferred.succeed(completed, event) : Effect.void,
+        ),
+        Effect.forkChild,
+      );
+      yield* adapter.startSession({
+        threadId,
+        provider: ProviderDriverKind.make("prime"),
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+      });
+
+      yield* adapter.sendTurn({ threadId, input: "fail prompt", attachments: [] });
+
+      const event = yield* Deferred.await(completed);
+      assert.equal(event.type, "turn.completed");
+      if (event.type === "turn.completed") {
+        assert.equal(event.payload.state, "failed");
+        assert.equal(event.payload.stopReason, "error");
+        assert.equal(event.payload.errorMessage, "Prime model rejected the request.");
+      }
+      yield* adapter.stopSession(threadId);
+    }),
+  );
+
+  it.effect("treats a successful final assistant retry as completed", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig;
+      const binaryPath = yield* Effect.promise(makeMockPrimeWrapper);
+      const adapter = yield* makePrimeAdapter(
+        decodePrimeSettings({
+          binaryPath,
+          sessionDir: NodePath.join(config.stateDir, "prime-recovery-sessions"),
+          daemonSocket: NodePath.join(config.stateDir, "prime-recovery-daemon.sock"),
+        }),
+      );
+      const threadId = ThreadId.make("prime-recovery-thread");
+      const completed = yield* Deferred.make<ProviderRuntimeEvent>();
+      yield* adapter.streamEvents.pipe(
+        Stream.runForEach((event) =>
+          event.type === "turn.completed" ? Deferred.succeed(completed, event) : Effect.void,
+        ),
+        Effect.forkChild,
+      );
+      yield* adapter.startSession({
+        threadId,
+        provider: ProviderDriverKind.make("prime"),
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+      });
+
+      yield* adapter.sendTurn({ threadId, input: "recover prompt", attachments: [] });
+
+      const event = yield* Deferred.await(completed);
+      assert.equal(event.type, "turn.completed");
+      if (event.type === "turn.completed") {
+        assert.equal(event.payload.state, "completed");
+        assert.equal(event.payload.errorMessage, undefined);
+      }
+      yield* adapter.stopSession(threadId);
+    }),
+  );
+
   it.effect("fails closed when a stale client sends an unsupported runtime mode", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig;
