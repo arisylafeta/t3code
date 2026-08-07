@@ -92,6 +92,18 @@ describe("ServerProvider", () => {
     expect(parsed.continuation?.groupKey).toBe("codex:home:/Users/julius/.codex");
   });
 
+  it("decodes provider-specific supported runtime modes additively", () => {
+    const parsed = decodeServerProvider({
+      ...baseProviderSnapshot,
+      instanceId: "prime",
+      driver: "prime",
+      supportedRuntimeModes: ["approval-required", "full-access"],
+    });
+
+    expect(parsed.supportedRuntimeModes).toEqual(["approval-required", "full-access"]);
+    expect(decodeServerProvider(baseProviderSnapshot).supportedRuntimeModes).toBeUndefined();
+  });
+
   it("decodes optional legacy model metadata", () => {
     const parsed = decodeServerProvider({
       instanceId: "codex",

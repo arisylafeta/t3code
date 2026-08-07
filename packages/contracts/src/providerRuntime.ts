@@ -26,6 +26,8 @@ const RuntimeEventRawSource = Schema.Union([
   Schema.Literal("claude.sdk.permission"),
   Schema.Literal("codex.sdk.thread-event"),
   Schema.Literal("opencode.sdk.event"),
+  Schema.Literal("prime.rpc"),
+  Schema.Literal("prime.extension"),
   Schema.Literal("acp.jsonrpc"),
   Schema.TemplateLiteral(["acp.", Schema.String, ".extension"]),
 ]);
@@ -458,9 +460,42 @@ export const UserInputQuestion = Schema.Struct({
 });
 export type UserInputQuestion = typeof UserInputQuestion.Type;
 
-const UserInputRequestedPayload = Schema.Struct({
+const UserInputQuestionsRequestedPayload = Schema.Struct({
+  kind: Schema.optional(Schema.Literal("questions")),
   questions: Schema.Array(UserInputQuestion),
 });
+
+const UserInputSelectDialogRequestedPayload = Schema.Struct({
+  kind: Schema.Literal("dialog"),
+  method: Schema.Literal("select"),
+  title: TrimmedNonEmptyStringSchema,
+  options: Schema.Array(TrimmedNonEmptyStringSchema),
+  timeoutMs: Schema.optional(NonNegativeInt),
+});
+
+const UserInputConfirmDialogRequestedPayload = Schema.Struct({
+  kind: Schema.Literal("dialog"),
+  method: Schema.Literal("confirm"),
+  title: TrimmedNonEmptyStringSchema,
+  message: TrimmedNonEmptyStringSchema,
+  timeoutMs: Schema.optional(NonNegativeInt),
+});
+
+const UserInputTextDialogRequestedPayload = Schema.Struct({
+  kind: Schema.Literal("dialog"),
+  method: Schema.Literals(["input", "editor"]),
+  title: TrimmedNonEmptyStringSchema,
+  placeholder: Schema.optional(TrimmedNonEmptyStringSchema),
+  prefill: Schema.optional(Schema.String),
+  timeoutMs: Schema.optional(NonNegativeInt),
+});
+
+export const UserInputRequestedPayload = Schema.Union([
+  UserInputQuestionsRequestedPayload,
+  UserInputSelectDialogRequestedPayload,
+  UserInputConfirmDialogRequestedPayload,
+  UserInputTextDialogRequestedPayload,
+]);
 export type UserInputRequestedPayload = typeof UserInputRequestedPayload.Type;
 
 const UserInputResolvedPayload = Schema.Struct({

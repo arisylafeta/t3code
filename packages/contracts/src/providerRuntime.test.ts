@@ -103,8 +103,46 @@ describe("ProviderRuntimeEvent", () => {
     if (parsed.type !== "user-input.requested") {
       throw new Error("expected user-input.requested");
     }
+    if (!("questions" in parsed.payload)) {
+      throw new Error("expected structured questions");
+    }
     expect(parsed.payload.questions[0]?.id).toBe("sandbox_mode");
     expect(parsed.payload.questions[0]?.options).toHaveLength(2);
+  });
+
+  it("decodes Prime RPC dialog requests without coercing them into approvals", () => {
+    const parsed = decodeRuntimeEvent({
+      type: "user-input.requested",
+      eventId: "event-prime-dialog",
+      provider: "prime",
+      providerInstanceId: "prime",
+      createdAt: "2026-08-07T00:00:00.000Z",
+      threadId: "thread-prime",
+      requestId: "request-prime-dialog",
+      payload: {
+        kind: "dialog",
+        method: "editor",
+        title: "Edit release notes",
+        prefill: "Initial text",
+      },
+      raw: {
+        source: "prime.rpc",
+        method: "extension_ui_request",
+        payload: { id: "prime-ui-1" },
+      },
+    });
+
+    expect(parsed.type).toBe("user-input.requested");
+    if (
+      parsed.type !== "user-input.requested" ||
+      parsed.payload.kind !== "dialog" ||
+      parsed.payload.method !== "editor"
+    ) {
+      throw new Error("expected Prime dialog user input");
+    }
+    expect(parsed.payload.method).toBe("editor");
+    expect(parsed.payload.prefill).toBe("Initial text");
+    expect(parsed.raw?.source).toBe("prime.rpc");
   });
 
   it("decodes user-input.resolved with answer map", () => {
