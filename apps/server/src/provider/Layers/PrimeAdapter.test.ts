@@ -144,6 +144,30 @@ it.layer(primeAdapterTestLayer)("PrimeAdapter", (it) => {
     }),
   );
 
+  it.effect("fails closed when a stale client sends an unsupported runtime mode", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig;
+      const binaryPath = yield* Effect.promise(makeMockPrimeWrapper);
+      const adapter = yield* makePrimeAdapter(
+        decodePrimeSettings({
+          binaryPath,
+          sessionDir: NodePath.join(config.stateDir, "prime-stale-mode-sessions"),
+          daemonSocket: NodePath.join(config.stateDir, "prime-stale-mode-daemon.sock"),
+        }),
+      );
+      const threadId = ThreadId.make("prime-stale-mode-thread");
+      const session = yield* adapter.startSession({
+        threadId,
+        provider: ProviderDriverKind.make("prime"),
+        cwd: process.cwd(),
+        runtimeMode: "auto",
+      });
+
+      assert.equal(session.runtimeMode, "approval-required");
+      yield* adapter.stopSession(threadId);
+    }),
+  );
+
   it.effect("resumes the exact idle Prime session and switches qualified models in-session", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig;
@@ -343,6 +367,186 @@ it.layer(primeAdapterTestLayer)("PrimeAdapter", (it) => {
       );
       yield* adapter.stopSession(threadId);
       yield* Fiber.interrupt(eventFiber);
+    }),
+  );
+
+  it.effect("waits for Prime idle settlement and preserves continuation output", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig;
+      const binaryPath = yield* Effect.promise(makeMockPrimeWrapper);
+      const adapter = yield* makePrimeAdapter(
+        decodePrimeSettings({
+          binaryPath,
+          sessionDir: NodePath.join(config.stateDir, "prime-settlement-sessions"),
+          daemonSocket: NodePath.join(config.stateDir, "prime-settlement-daemon.sock"),
+        }),
+      );
+      const threadId = ThreadId.make("prime-settlement-thread");
+      const events: ProviderRuntimeEvent[] = [];
+      const eventFiber = yield* adapter.streamEvents.pipe(
+        Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+        Effect.forkChild,
+      );
+      yield* adapter.startSession({
+        threadId,
+        provider: ProviderDriverKind.make("prime"),
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+      });
+      const result = yield* adapter.sendTurn({
+        threadId,
+        input: "continue after agent end",
+        attachments: [],
+      });
+
+      assert.equal(
+        events
+          .filter(
+            (event) =>
+              event.type === "content.delta" && event.payload.streamKind === "assistant_text",
+          )
+          .map((event) => (event.type === "content.delta" ? event.payload.delta : ""))
+          .join(""),
+        "first run second run",
+      );
+      assert.equal(events.filter((event) => event.type === "turn.started").length, 1);
+      assert.equal(events.filter((event) => event.type === "turn.completed").length, 1);
+      assert.equal(String(result.turnId), String(events.at(-1)?.turnId));
+      yield* adapter.stopSession(threadId);
+      yield* Fiber.interrupt(eventFiber);
+    }),
+  );
+
+  it.effect("resolves Prime dialogs that expire inside the RPC runtime", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig;
+      const binaryPath = yield* Effect.promise(makeMockPrimeWrapper);
+      const adapter = yield* makePrimeAdapter(
+        decodePrimeSettings({
+          binaryPath,
+          sessionDir: NodePath.join(config.stateDir, "prime-timeout-sessions"),
+          daemonSocket: NodePath.join(config.stateDir, "prime-timeout-daemon.sock"),
+        }),
+      );
+      const threadId = ThreadId.make("prime-timeout-thread");
+      const events: ProviderRuntimeEvent[] = [];
+      const eventFiber = yield* adapter.streamEvents.pipe(
+        Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+        Effect.forkChild,
+      );
+      yield* adapter.startSession({
+        threadId,
+        provider: ProviderDriverKind.make("prime"),
+        cwd: process.cwd(),
+        runtimeMode: "approval-required",
+      });
+      yield* adapter.sendTurn({
+        threadId,
+        input: "request timeout dialog",
+        attachments: [],
+      });
+
+      const resolved = events.find(
+        (event) =>
+          event.type === "user-input.resolved" && event.requestId === "prime-timeout-dialog-1",
+      );
+      assert.isDefined(
+        resolved,
+        events.map((event) => `${event.type}:${String(event.requestId ?? "")}`).join(","),
+      );
+      if (resolved?.type === "user-input.resolved") {
+        assert.deepEqual(resolved.payload.answers, { cancelled: true });
+      }
+      yield* adapter.stopSession(threadId);
+      yield* Fiber.interrupt(eventFiber);
+    }),
+  );
+
+  it.effect("removes a crashed Prime session from active routing", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig;
+      const binaryPath = yield* Effect.promise(makeMockPrimeWrapper);
+      const adapter = yield* makePrimeAdapter(
+        decodePrimeSettings({
+          binaryPath,
+          sessionDir: NodePath.join(config.stateDir, "prime-crash-sessions"),
+          daemonSocket: NodePath.join(config.stateDir, "prime-crash-daemon.sock"),
+        }),
+      );
+      const threadId = ThreadId.make("prime-crash-thread");
+      yield* adapter.startSession({
+        threadId,
+        provider: ProviderDriverKind.make("prime"),
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+      });
+      yield* adapter.sendTurn({ threadId, input: "exit process", attachments: [] });
+
+      assert.isFalse(yield* adapter.hasSession(threadId));
+      assert.deepEqual(yield* adapter.listSessions(), []);
+    }),
+  );
+
+  it.effect("generates globally unique event and turn identifiers across Prime instances", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig;
+      const binaryPath = yield* Effect.promise(makeMockPrimeWrapper);
+      const first = yield* makePrimeAdapter(
+        decodePrimeSettings({
+          binaryPath,
+          sessionDir: NodePath.join(config.stateDir, "prime-unique-first-sessions"),
+          daemonSocket: NodePath.join(config.stateDir, "prime-unique-daemon.sock"),
+        }),
+        { instanceId: ProviderInstanceId.make("prime_first") },
+      );
+      const second = yield* makePrimeAdapter(
+        decodePrimeSettings({
+          binaryPath,
+          sessionDir: NodePath.join(config.stateDir, "prime-unique-second-sessions"),
+          daemonSocket: NodePath.join(config.stateDir, "prime-unique-daemon.sock"),
+        }),
+        { instanceId: ProviderInstanceId.make("prime_second") },
+      );
+      const firstEvents: ProviderRuntimeEvent[] = [];
+      const secondEvents: ProviderRuntimeEvent[] = [];
+      yield* first.streamEvents.pipe(
+        Stream.runForEach((event) => Effect.sync(() => firstEvents.push(event))),
+        Effect.forkChild,
+      );
+      yield* second.streamEvents.pipe(
+        Stream.runForEach((event) => Effect.sync(() => secondEvents.push(event))),
+        Effect.forkChild,
+      );
+      const firstThread = ThreadId.make("prime-unique-first-thread");
+      const secondThread = ThreadId.make("prime-unique-second-thread");
+      yield* first.startSession({
+        threadId: firstThread,
+        provider: ProviderDriverKind.make("prime"),
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+      });
+      yield* second.startSession({
+        threadId: secondThread,
+        provider: ProviderDriverKind.make("prime"),
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+      });
+      const firstTurn = yield* first.sendTurn({
+        threadId: firstThread,
+        input: "first",
+        attachments: [],
+      });
+      const secondTurn = yield* second.sendTurn({
+        threadId: secondThread,
+        input: "second",
+        attachments: [],
+      });
+
+      assert.notEqual(firstTurn.turnId, secondTurn.turnId);
+      const eventIds = [...firstEvents, ...secondEvents].map((event) => event.eventId);
+      assert.equal(new Set(eventIds).size, eventIds.length);
+      yield* first.stopAll();
+      yield* second.stopAll();
     }),
   );
 });

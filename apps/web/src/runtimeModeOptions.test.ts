@@ -1,7 +1,7 @@
 import type { RuntimeMode, ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveRuntimeModeOptions } from "./runtimeModeOptions";
+import { deriveRuntimeModeOptions, normalizeRuntimeMode } from "./runtimeModeOptions";
 
 const allLegacyModes: RuntimeMode[] = [
   "approval-required",
@@ -27,5 +27,15 @@ describe("deriveRuntimeModeOptions", () => {
       { mode: "auto", selectable: false },
       { mode: "full-access", selectable: true },
     ]);
+  });
+
+  it("normalizes stale modes to the provider's supervised mode before dispatch", () => {
+    const provider = {
+      supportedRuntimeModes: ["approval-required", "full-access"],
+    } satisfies Pick<ServerProvider, "supportedRuntimeModes">;
+
+    expect(normalizeRuntimeMode(provider, "auto")).toBe("approval-required");
+    expect(normalizeRuntimeMode(provider, "full-access")).toBe("full-access");
+    expect(normalizeRuntimeMode(undefined, "auto")).toBe("auto");
   });
 });

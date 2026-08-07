@@ -34,7 +34,11 @@ import {
   providerOptionsConfigurationLabel,
   resolveProviderOptionDescriptors,
 } from "../../lib/providerOptions";
-import { buildRuntimeModeMenuAction, runtimeModeFromMenuEvent } from "../../lib/runtimeModeOptions";
+import {
+  buildRuntimeModeMenuAction,
+  normalizeRuntimeMode,
+  runtimeModeFromMenuEvent,
+} from "../../lib/runtimeModeOptions";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import {
   clearComposerDraftContent,
@@ -560,6 +564,10 @@ export function NewTaskDraftScreen(props: {
   const selectedSupportedRuntimeModes = selectedEnvironmentServerConfig?.providers.find(
     (provider) => provider.instanceId === flow.selectedModel?.instanceId,
   )?.supportedRuntimeModes;
+  useEffect(() => {
+    const normalized = normalizeRuntimeMode(flow.runtimeMode, selectedSupportedRuntimeModes);
+    if (normalized !== flow.runtimeMode) flow.setRuntimeMode(normalized);
+  }, [flow.runtimeMode, flow.setRuntimeMode, selectedSupportedRuntimeModes]);
 
   const optionsMenuActions = useMemo(
     () => [

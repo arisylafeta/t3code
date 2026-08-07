@@ -37,8 +37,17 @@ const PrimeTextDelta = Schema.Struct({
   }),
 });
 const PrimeAgentEnd = Schema.Struct({ type: Schema.Literal("agent_end") });
+const PrimeAgentSettled = Schema.Struct({ type: Schema.Literal("t3_prime_agent_settled") });
+const PrimeSettlementError = Schema.Struct({
+  type: Schema.Literal("t3_prime_settlement_error"),
+  detail: Schema.String,
+});
+const PrimeTextState = Schema.Struct({ isStreaming: Schema.Boolean });
 const decodeTextDelta = Schema.decodeUnknownExit(PrimeTextDelta);
 const decodeAgentEnd = Schema.decodeUnknownExit(PrimeAgentEnd);
+const decodeAgentSettled = Schema.decodeUnknownExit(PrimeAgentSettled);
+const decodeSettlementError = Schema.decodeUnknownExit(PrimeSettlementError);
+const decodeTextState = Schema.decodeUnknownEffect(PrimeTextState);
 
 export const makePrimeTextGeneration = Effect.fn("makePrimeTextGeneration")(function* (
   settings: PrimeSettings,
@@ -111,15 +120,47 @@ export const makePrimeTextGeneration = Effect.fn("makePrimeTextGeneration")(func
         ),
       );
       const output = yield* Ref.make("");
-      const completed = yield* Deferred.make<void>();
+      const completed = yield* Deferred.make<void, TextGenerationError>();
+      let settlementPending = false;
+      const waitForPrimeIdle = Effect.gen(function* () {
+        for (;;) {
+          const response = yield* rpc.request({ type: "get_state" });
+          const state = yield* decodeTextState(response.data);
+          if (!state.isStreaming) return;
+          yield* Effect.sleep(25);
+        }
+      });
       yield* Stream.runForEach(rpc.events, (event) => {
         const delta = decodeTextDelta(event);
         if (Exit.isSuccess(delta)) {
           return Ref.update(output, (current) => current + delta.value.assistantMessageEvent.delta);
         }
-        return Exit.isSuccess(decodeAgentEnd(event))
-          ? Deferred.succeed(completed, undefined)
-          : Effect.void;
+        const settlementError = decodeSettlementError(event);
+        if (Exit.isSuccess(settlementError)) {
+          return Deferred.fail(
+            completed,
+            new TextGenerationError({
+              operation: input.operation,
+              detail: settlementError.value.detail,
+            }),
+          );
+        }
+        if (Exit.isSuccess(decodeAgentSettled(event))) {
+          return Deferred.succeed(completed, undefined);
+        }
+        if (!Exit.isSuccess(decodeAgentEnd(event)) || settlementPending) return Effect.void;
+        settlementPending = true;
+        return waitForPrimeIdle.pipe(
+          Effect.flatMap(() => rpc.publishInternal({ type: "t3_prime_agent_settled" })),
+          Effect.catch((cause) =>
+            rpc.publishInternal({
+              type: "t3_prime_settlement_error",
+              detail: cause.message,
+            }),
+          ),
+          Effect.forkScoped,
+          Effect.asVoid,
+        );
       }).pipe(Effect.forkScoped);
       yield* rpc.request({ type: "prompt", message: input.prompt }).pipe(
         Effect.mapError(

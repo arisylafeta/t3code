@@ -228,7 +228,11 @@ import { formatProviderSkillDisplayName } from "../../providerSkillPresentation"
 import { searchProviderSkills } from "../../providerSkillSearch";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
-import { deriveRuntimeModeOptions, type RuntimeModeOption } from "../../runtimeModeOptions";
+import {
+  deriveRuntimeModeOptions,
+  normalizeRuntimeMode,
+  type RuntimeModeOption,
+} from "../../runtimeModeOptions";
 
 const runtimeModeConfig: Record<
   RuntimeMode,
@@ -926,6 +930,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     () => deriveRuntimeModeOptions(selectedProviderStatus, runtimeMode),
     [runtimeMode, selectedProviderStatus],
   );
+  useEffect(() => {
+    const normalized = normalizeRuntimeMode(selectedProviderStatus, runtimeMode);
+    if (normalized !== runtimeMode) handleRuntimeModeChange(normalized);
+  }, [handleRuntimeModeChange, runtimeMode, selectedProviderStatus]);
   const selectedProviderModels = useMemo<ReadonlyArray<ServerProvider["models"][number]>>(
     () => selectedProviderEntry?.models ?? [],
     [selectedProviderEntry],

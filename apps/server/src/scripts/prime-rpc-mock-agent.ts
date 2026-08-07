@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -21,6 +21,7 @@ writeFileSync(sessionFile, "", { flag: "a" });
 const requestLogPath = process.env.T3_PRIME_MOCK_REQUEST_LOG_PATH;
 let currentProvider = valueAfter("--provider") ?? "openai-codex";
 let currentModel = valueAfter("--model") ?? "gpt-5.6-sol";
+let continueBeforeIdle = false;
 
 function send(value: unknown): void {
   process.stdout.write(`${JSON.stringify(value)}\n`);
@@ -100,6 +101,22 @@ function handle(command: Record<string, unknown>): void {
   const id = typeof command.id === "string" ? command.id : undefined;
   switch (command.type) {
     case "get_state":
+      if (continueBeforeIdle) {
+        continueBeforeIdle = false;
+        const continuation = assistantMessage(" second run");
+        send({ type: "agent_start" });
+        send({
+          type: "message_update",
+          message: continuation,
+          assistantMessageEvent: {
+            type: "text_delta",
+            contentIndex: 0,
+            delta: " second run",
+            partial: continuation,
+          },
+        });
+        send({ type: "agent_end", messages: [continuation] });
+      }
       send({
         id,
         type: "response",
@@ -167,6 +184,36 @@ function handle(command: Record<string, unknown>): void {
           options: ["Allow once", "Allow for session", "Reject"],
         });
         return;
+      }
+      if (command.message === "request timeout dialog") {
+        send({
+          type: "extension_ui_request",
+          id: "prime-timeout-dialog-1",
+          method: "input",
+          title: "Enter quickly",
+          timeout: 20,
+        });
+        setTimeout(() => completePrompt("Prime dialog timed out"), 60);
+        return;
+      }
+      if (command.message === "continue after agent end") {
+        const first = assistantMessage("first run");
+        send({
+          type: "message_update",
+          message: first,
+          assistantMessageEvent: {
+            type: "text_delta",
+            contentIndex: 0,
+            delta: "first run",
+            partial: first,
+          },
+        });
+        send({ type: "agent_end", messages: [first] });
+        continueBeforeIdle = true;
+        return;
+      }
+      if (command.message === "exit process") {
+        process.exit(17);
       }
       completePrompt(process.env.T3_PRIME_MOCK_PROMPT_RESPONSE ?? "hello from Prime RPC");
       return;

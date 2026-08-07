@@ -14,6 +14,7 @@ import {
   TurnId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Crypto from "effect/Crypto";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -126,6 +127,15 @@ const PrimeProcessExit = Schema.Struct({
   type: Schema.Literal("t3_prime_process_exit"),
   exitCode: Schema.Number,
 });
+const PrimeAgentSettled = Schema.Struct({
+  type: Schema.Literal("t3_prime_agent_settled"),
+  turnId: Schema.String,
+});
+const PrimeSettlementError = Schema.Struct({
+  type: Schema.Literal("t3_prime_settlement_error"),
+  turnId: Schema.String,
+  detail: Schema.String,
+});
 const PrimeExtensionUiRequest = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("extension_ui_request"),
@@ -164,6 +174,8 @@ const decodeToolExecutionEnd = Schema.decodeUnknownExit(PrimeToolExecutionEnd);
 const decodeUsageMessage = Schema.decodeUnknownExit(PrimeUsageMessage);
 const decodeAgentEnd = Schema.decodeUnknownExit(PrimeAgentEnd);
 const decodeProcessExit = Schema.decodeUnknownExit(PrimeProcessExit);
+const decodeAgentSettled = Schema.decodeUnknownExit(PrimeAgentSettled);
+const decodeSettlementError = Schema.decodeUnknownExit(PrimeSettlementError);
 const decodeExtensionUiRequest = Schema.decodeUnknownExit(PrimeExtensionUiRequest);
 
 type PendingPrimeRequest =
@@ -185,6 +197,9 @@ interface PrimeSessionContext {
   turns: Array<{ id: TurnId; items: Array<unknown> }>;
   currentProvider: string | undefined;
   currentModelSlug: string | undefined;
+  latestAgentEndMessages: ReadonlyArray<unknown> | undefined;
+  turnStarted: boolean;
+  settlementPending: boolean;
   stopped: boolean;
 }
 
@@ -196,6 +211,7 @@ export interface PrimeAdapterLiveOptions {
 export function makePrimeAdapter(settings: PrimeSettings, options?: PrimeAdapterLiveOptions) {
   return Effect.gen(function* () {
     const boundInstanceId = options?.instanceId ?? ProviderInstanceId.make("prime");
+    const crypto = yield* Crypto.Crypto;
     const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -213,15 +229,22 @@ export function makePrimeAdapter(settings: PrimeSettings, options?: PrimeAdapter
     );
     const sessions = new Map<ThreadId, PrimeSessionContext>();
     const runtimeEvents = yield* PubSub.unbounded<ProviderRuntimeEvent>();
-    let eventSequence = 0;
-    let turnSequence = 0;
-
     const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
-    const stamp = Effect.map(nowIso, (createdAt) => ({
-      eventId: EventId.make(`prime-event-${++eventSequence}`),
-      createdAt,
-    }));
+    const randomUUIDv4 = crypto.randomUUIDv4.pipe(Effect.orDie);
+    const stamp = Effect.all({
+      eventId: randomUUIDv4.pipe(Effect.map(EventId.make)),
+      createdAt: nowIso,
+    });
     const publish = (event: ProviderRuntimeEvent) => PubSub.publish(runtimeEvents, event);
+    const waitForPrimeIdle = (rpc: PrimeRpcClient) =>
+      Effect.gen(function* () {
+        for (;;) {
+          const response = yield* rpc.request({ type: "get_state" });
+          const state = yield* decodePrimeState(response.data);
+          if (!state.isStreaming) return;
+          yield* Effect.sleep(25);
+        }
+      });
     const requireSession = (
       threadId: ThreadId,
     ): Effect.Effect<PrimeSessionContext, ProviderAdapterSessionNotFoundError> => {
@@ -240,6 +263,8 @@ export function makePrimeAdapter(settings: PrimeSettings, options?: PrimeAdapter
           const updatedAt = yield* nowIso;
           const message = `Prime RPC process exited with code ${processExit.value.exitCode}.`;
           const { activeTurnId: _activeTurnId, ...failedSession } = ctx.session;
+          sessions.delete(ctx.threadId);
+          ctx.stopped = true;
           ctx.activeTurnId = undefined;
           ctx.session = { ...failedSession, status: "error", updatedAt, lastError: message };
           if (turnId !== undefined) {
@@ -267,10 +292,90 @@ export function makePrimeAdapter(settings: PrimeSettings, options?: PrimeAdapter
             yield* Deferred.succeed(ctx.completion, undefined);
             ctx.completion = undefined;
           }
+          yield* Scope.close(ctx.scope, Exit.void).pipe(Effect.forkDetach);
           return;
         }
         const turnId = ctx.activeTurnId;
         if (turnId === undefined) return;
+
+        const settlementError = decodeSettlementError(raw);
+        if (Exit.isSuccess(settlementError) && settlementError.value.turnId === String(turnId)) {
+          const detail = settlementError.value.detail;
+          const updatedAt = yield* nowIso;
+          const { activeTurnId: _activeTurnId, ...readySession } = ctx.session;
+          ctx.activeTurnId = undefined;
+          ctx.settlementPending = false;
+          ctx.session = { ...readySession, status: "ready", updatedAt, lastError: detail };
+          yield* publish({
+            type: "turn.aborted",
+            ...(yield* stamp),
+            provider: PROVIDER,
+            providerInstanceId: boundInstanceId,
+            threadId: ctx.threadId,
+            turnId,
+            payload: { reason: detail },
+          });
+          if (ctx.completion !== undefined) {
+            yield* Deferred.succeed(ctx.completion, undefined);
+            ctx.completion = undefined;
+          }
+          return;
+        }
+
+        const settled = decodeAgentSettled(raw);
+        if (Exit.isSuccess(settled) && settled.value.turnId === String(turnId)) {
+          const messages = ctx.latestAgentEndMessages ?? [];
+          const completedAt = yield* nowIso;
+          for (const [requestId, pending] of ctx.pendingRequests) {
+            if (pending.kind !== "dialog") continue;
+            ctx.pendingRequests.delete(requestId);
+            yield* publish({
+              type: "user-input.resolved",
+              ...(yield* stamp),
+              provider: PROVIDER,
+              providerInstanceId: boundInstanceId,
+              threadId: ctx.threadId,
+              turnId,
+              requestId: RuntimeRequestId.make(requestId),
+              payload: { answers: { cancelled: true } },
+              raw: {
+                source: "prime.extension",
+                messageType: "settled_without_response",
+                payload: {},
+              },
+            });
+          }
+          const { activeTurnId: _activeTurnId, ...readySession } = ctx.session;
+          ctx.activeTurnId = undefined;
+          ctx.settlementPending = false;
+          ctx.session = { ...readySession, status: "ready", updatedAt: completedAt };
+          const usage = messages.reduce<(typeof PrimeUsageMessage.Type)["usage"] | undefined>(
+            (latest, message) => {
+              const decoded = decodeUsageMessage(message);
+              return Exit.isSuccess(decoded) ? decoded.value.usage : latest;
+            },
+            undefined,
+          );
+          yield* publish({
+            type: "turn.completed",
+            ...(yield* stamp),
+            provider: PROVIDER,
+            providerInstanceId: boundInstanceId,
+            threadId: ctx.threadId,
+            turnId,
+            payload: {
+              state: "completed",
+              stopReason: "stop",
+              ...(usage ? { usage } : {}),
+            },
+            raw: { source: "prime.rpc", messageType: "agent_settled", payload: raw },
+          });
+          if (ctx.completion !== undefined) {
+            yield* Deferred.succeed(ctx.completion, undefined);
+            ctx.completion = undefined;
+          }
+          return;
+        }
 
         const extensionRequest = decodeExtensionUiRequest(raw);
         if (Exit.isSuccess(extensionRequest)) {
@@ -345,16 +450,19 @@ export function makePrimeAdapter(settings: PrimeSettings, options?: PrimeAdapter
             activeTurnId: turnId,
             updatedAt: yield* nowIso,
           };
-          yield* publish({
-            type: "turn.started",
-            ...(yield* stamp),
-            provider: PROVIDER,
-            providerInstanceId: boundInstanceId,
-            threadId: ctx.threadId,
-            turnId,
-            payload: ctx.session.model ? { model: ctx.session.model } : {},
-            raw: { source: "prime.rpc", messageType: "agent_start", payload: raw },
-          });
+          if (!ctx.turnStarted) {
+            ctx.turnStarted = true;
+            yield* publish({
+              type: "turn.started",
+              ...(yield* stamp),
+              provider: PROVIDER,
+              providerInstanceId: boundInstanceId,
+              threadId: ctx.threadId,
+              turnId,
+              payload: ctx.session.model ? { model: ctx.session.model } : {},
+              raw: { source: "prime.rpc", messageType: "agent_start", payload: raw },
+            });
+          }
           return;
         }
 
@@ -497,34 +605,27 @@ export function makePrimeAdapter(settings: PrimeSettings, options?: PrimeAdapter
         if (Exit.isSuccess(ended)) {
           const turn = ctx.turns.find((entry) => entry.id === turnId);
           if (turn) turn.items.push(...ended.value.messages);
-          const completedAt = yield* nowIso;
-          const { activeTurnId: _activeTurnId, ...readySession } = ctx.session;
-          ctx.activeTurnId = undefined;
-          ctx.session = { ...readySession, status: "ready", updatedAt: completedAt };
-          const usage = ended.value.messages.reduce<
-            (typeof PrimeUsageMessage.Type)["usage"] | undefined
-          >((latest, message) => {
-            const decoded = decodeUsageMessage(message);
-            return Exit.isSuccess(decoded) ? decoded.value.usage : latest;
-          }, undefined);
-          yield* publish({
-            type: "turn.completed",
-            ...(yield* stamp),
-            provider: PROVIDER,
-            providerInstanceId: boundInstanceId,
-            threadId: ctx.threadId,
-            turnId,
-            payload: {
-              state: "completed",
-              stopReason: "stop",
-              ...(usage ? { usage } : {}),
-            },
-            raw: { source: "prime.rpc", messageType: "agent_end", payload: raw },
-          });
-          if (ctx.completion !== undefined) {
-            yield* Deferred.succeed(ctx.completion, undefined);
-            ctx.completion = undefined;
+          ctx.latestAgentEndMessages = ended.value.messages;
+          if (!ctx.settlementPending) {
+            ctx.settlementPending = true;
+            yield* waitForPrimeIdle(ctx.rpc).pipe(
+              Effect.flatMap(() =>
+                ctx.rpc.publishInternal({
+                  type: "t3_prime_agent_settled",
+                  turnId: String(turnId),
+                }),
+              ),
+              Effect.catch((cause) =>
+                ctx.rpc.publishInternal({
+                  type: "t3_prime_settlement_error",
+                  turnId: String(turnId),
+                  detail: cause.message,
+                }),
+              ),
+              Effect.forkIn(ctx.scope),
+            );
           }
+          return;
         }
       });
 
@@ -557,13 +658,10 @@ export function makePrimeAdapter(settings: PrimeSettings, options?: PrimeAdapter
             issue: `Expected provider '${PROVIDER}' but received '${input.provider}'.`,
           });
         }
-        if (input.runtimeMode !== "approval-required" && input.runtimeMode !== "full-access") {
-          return yield* new ProviderAdapterValidationError({
-            provider: PROVIDER,
-            operation: "startSession",
-            issue: `Prime does not support runtime mode '${input.runtimeMode}'.`,
-          });
-        }
+        const runtimeMode =
+          input.runtimeMode === "approval-required" || input.runtimeMode === "full-access"
+            ? input.runtimeMode
+            : "approval-required";
         if (!input.cwd?.trim()) {
           return yield* new ProviderAdapterValidationError({
             provider: PROVIDER,
@@ -653,7 +751,7 @@ export function makePrimeAdapter(settings: PrimeSettings, options?: PrimeAdapter
           cwd: input.cwd.trim(),
           environment: {
             ...options?.environment,
-            T3_PRIME_RUNTIME_MODE: input.runtimeMode,
+            T3_PRIME_RUNTIME_MODE: runtimeMode,
           },
         }).pipe(
           Effect.provideService(Scope.Scope, sessionScope),
@@ -715,7 +813,7 @@ export function makePrimeAdapter(settings: PrimeSettings, options?: PrimeAdapter
           provider: PROVIDER,
           providerInstanceId: boundInstanceId,
           status: "ready",
-          runtimeMode: input.runtimeMode,
+          runtimeMode,
           cwd: input.cwd.trim(),
           model: currentModelSlug,
           threadId: input.threadId,
@@ -738,6 +836,9 @@ export function makePrimeAdapter(settings: PrimeSettings, options?: PrimeAdapter
           turns: [],
           currentProvider,
           currentModelSlug,
+          latestAgentEndMessages: undefined,
+          turnStarted: false,
+          settlementPending: false,
           stopped: false,
         };
         sessions.set(input.threadId, ctx);
@@ -856,10 +957,13 @@ export function makePrimeAdapter(settings: PrimeSettings, options?: PrimeAdapter
             updatedAt: yield* nowIso,
           };
         }
-        const turnId = TurnId.make(`prime-turn-${++turnSequence}`);
+        const turnId = TurnId.make(yield* randomUUIDv4);
         const completion = yield* Deferred.make<void>();
         ctx.activeTurnId = turnId;
         ctx.completion = completion;
+        ctx.latestAgentEndMessages = undefined;
+        ctx.turnStarted = false;
+        ctx.settlementPending = false;
         ctx.turns.push({
           id: turnId,
           items: [

@@ -67,7 +67,11 @@ import {
   providerOptionsConfigurationLabel,
   resolveProviderOptionDescriptors,
 } from "../../lib/providerOptions";
-import { buildRuntimeModeMenuAction, runtimeModeFromMenuEvent } from "../../lib/runtimeModeOptions";
+import {
+  buildRuntimeModeMenuAction,
+  normalizeRuntimeMode,
+  runtimeModeFromMenuEvent,
+} from "../../lib/runtimeModeOptions";
 import { useComposerPathSearch } from "../../state/use-composer-path-search";
 import { ComposerCommandPopover, type ComposerCommandItem } from "./ComposerCommandPopover";
 
@@ -333,6 +337,17 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
       ) ?? null
     );
   }, [props.serverConfig, props.selectedThread.modelSelection.instanceId]);
+  useEffect(() => {
+    const normalized = normalizeRuntimeMode(
+      currentRuntimeMode,
+      selectedProviderStatus?.supportedRuntimeModes,
+    );
+    if (normalized !== currentRuntimeMode) props.onUpdateRuntimeMode(normalized);
+  }, [
+    currentRuntimeMode,
+    props.onUpdateRuntimeMode,
+    selectedProviderStatus?.supportedRuntimeModes,
+  ]);
 
   // ── Trigger detection ────────────────────────────────────
   const [composerSelection, setComposerSelection] = useState(() => ({

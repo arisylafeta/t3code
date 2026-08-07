@@ -12,6 +12,19 @@ const LEGACY_RUNTIME_MODES: readonly RuntimeMode[] = [
   "full-access",
 ];
 
+export function normalizeRuntimeMode(
+  provider: Pick<ServerProvider, "supportedRuntimeModes"> | null | undefined,
+  persistedMode: RuntimeMode,
+): RuntimeMode {
+  const supportedModes = provider?.supportedRuntimeModes;
+  if (supportedModes === undefined || supportedModes.includes(persistedMode)) {
+    return persistedMode;
+  }
+  return supportedModes.includes("approval-required")
+    ? "approval-required"
+    : (supportedModes[0] ?? persistedMode);
+}
+
 export function deriveRuntimeModeOptions(
   provider: Pick<ServerProvider, "supportedRuntimeModes"> | null | undefined,
   persistedMode: RuntimeMode,

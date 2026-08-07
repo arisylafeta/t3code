@@ -21,6 +21,16 @@ export function isRuntimeModeSupported(
   return supportedModes === undefined || supportedModes.includes(mode);
 }
 
+export function normalizeRuntimeMode(
+  mode: RuntimeMode,
+  supportedModes: ReadonlyArray<RuntimeMode> | undefined,
+): RuntimeMode {
+  if (supportedModes === undefined || supportedModes.includes(mode)) return mode;
+  return supportedModes.includes("approval-required")
+    ? "approval-required"
+    : (supportedModes[0] ?? mode);
+}
+
 export function runtimeModeFromMenuEvent(
   event: string,
   supportedModes: ReadonlyArray<RuntimeMode> | undefined,

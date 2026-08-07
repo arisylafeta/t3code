@@ -5,6 +5,7 @@ import type { RuntimeMode } from "@t3tools/contracts";
 import {
   buildRuntimeModeMenuAction,
   isRuntimeModeSupported,
+  normalizeRuntimeMode,
   runtimeModeFromMenuEvent,
 } from "./runtimeModeOptions";
 
@@ -55,5 +56,13 @@ describe("mobile runtime mode options", () => {
     expect(runtimeModeFromMenuEvent("options:runtime:auto", supportedModes)).toBeNull();
     expect(runtimeModeFromMenuEvent("options:runtime:unknown", undefined)).toBeNull();
     expect(runtimeModeFromMenuEvent("options:interaction:default", undefined)).toBeNull();
+  });
+
+  it("normalizes stale modes before a provider change is dispatched", () => {
+    const supportedModes: ReadonlyArray<RuntimeMode> = ["approval-required", "full-access"];
+
+    expect(normalizeRuntimeMode("auto", supportedModes)).toBe("approval-required");
+    expect(normalizeRuntimeMode("full-access", supportedModes)).toBe("full-access");
+    expect(normalizeRuntimeMode("auto", undefined)).toBe("auto");
   });
 });

@@ -39,11 +39,13 @@ export class PrimeRpcError extends Schema.TaggedErrorClass<PrimeRpcError>()("Pri
 export interface PrimeRpcClient {
   readonly request: (
     command: Readonly<Record<string, unknown>> & { readonly type: string },
+    options?: { readonly timeoutMs?: number | null },
   ) => Effect.Effect<PrimeRpcResponse, PrimeRpcError>;
   readonly notify: (
     command: Readonly<Record<string, unknown>> & { readonly type: string },
   ) => Effect.Effect<void, PrimeRpcError>;
   readonly events: Stream.Stream<unknown>;
+  readonly publishInternal: (event: unknown) => Effect.Effect<void>;
   readonly close: Effect.Effect<void>;
 }
 
@@ -193,7 +195,7 @@ export const spawnPrimeRpcClient = Effect.fn("PrimeRpcClient.spawn")(function* (
     Effect.forkScoped,
   );
 
-  const request: PrimeRpcClient["request"] = (command) =>
+  const request: PrimeRpcClient["request"] = (command, options) =>
     Effect.gen(function* () {
       const id = `t3-${++requestSequence}`;
       const response = yield* Deferred.make<PrimeRpcResponse, PrimeRpcError>();
@@ -209,19 +211,23 @@ export const spawnPrimeRpcClient = Effect.fn("PrimeRpcClient.spawn")(function* (
         ),
       );
       yield* Queue.offer(outgoing, encoder.encode(`${encoded}\n`));
-      const result = yield* Deferred.await(response).pipe(
-        Effect.timeoutOption("30 seconds"),
-        Effect.flatMap(
-          Option.match({
-            onNone: () =>
-              Effect.fail(
-                new PrimeRpcError({ operation: command.type, detail: "Request timed out." }),
+      const awaited = Deferred.await(response);
+      const result = yield* (
+        options?.timeoutMs === null
+          ? awaited
+          : awaited.pipe(
+              Effect.timeoutOption(options?.timeoutMs ?? 30_000),
+              Effect.flatMap(
+                Option.match({
+                  onNone: () =>
+                    Effect.fail(
+                      new PrimeRpcError({ operation: command.type, detail: "Request timed out." }),
+                    ),
+                  onSome: Effect.succeed,
+                }),
               ),
-            onSome: Effect.succeed,
-          }),
-        ),
-        Effect.ensuring(Effect.sync(() => pending.delete(id))),
-      );
+            )
+      ).pipe(Effect.ensuring(Effect.sync(() => pending.delete(id))));
       if (!result.success) {
         return yield* new PrimeRpcError({
           operation: command.type,
@@ -245,6 +251,7 @@ export const spawnPrimeRpcClient = Effect.fn("PrimeRpcClient.spawn")(function* (
     request,
     notify,
     events: Stream.fromPubSub(incoming),
+    publishInternal: (event) => PubSub.publish(incoming, event).pipe(Effect.asVoid),
     close: Queue.shutdown(outgoing).pipe(
       Effect.andThen(child.kill()),
       Effect.catch(() => Effect.void),
