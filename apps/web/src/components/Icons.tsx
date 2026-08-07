@@ -663,6 +663,18 @@ export const OpenCodeIcon: Icon = (props) => (
   </svg>
 );
 
+export const PrimeIcon: Icon = (props) => (
+  <svg {...props} viewBox="0 0 24 24" fill="none">
+    <path
+      d="M7 19V5h5.25a4.25 4.25 0 0 1 0 8.5H7m0-4.25h5.25a1 1 0 0 0 0-2H9.5V19"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
 export const GithubCopilotIcon: Icon = ({ className, ...props }) => (
   <svg
     {...props}

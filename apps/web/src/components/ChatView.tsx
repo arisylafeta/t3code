@@ -94,8 +94,9 @@ import {
 import { type LegendListRef } from "@legendapp/list/react";
 import { getAnchoredTurnMetrics, type TimelineScrollMode } from "./chat/timelineScrollAnchoring";
 import {
-  buildPendingUserInputAnswers,
+  buildPendingUserInputResponse,
   derivePendingUserInputProgress,
+  PENDING_USER_INPUT_DIALOG_DRAFT_ID,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
@@ -2098,7 +2099,7 @@ function ChatViewContent(props: ChatViewProps) {
     : 0;
   const activePendingProgress = useMemo(
     () =>
-      activePendingUserInput
+      activePendingUserInput && activePendingUserInput.kind !== "dialog"
         ? derivePendingUserInputProgress(
             activePendingUserInput.questions,
             activePendingDraftAnswers,
@@ -2110,7 +2111,7 @@ function ChatViewContent(props: ChatViewProps) {
   const activePendingResolvedAnswers = useMemo(
     () =>
       activePendingUserInput
-        ? buildPendingUserInputAnswers(activePendingUserInput.questions, activePendingDraftAnswers)
+        ? buildPendingUserInputResponse(activePendingUserInput, activePendingDraftAnswers)
         : null,
     [activePendingDraftAnswers, activePendingUserInput],
   );
@@ -5201,7 +5202,7 @@ function ChatViewContent(props: ChatViewProps) {
 
   const setActivePendingUserInputQuestionIndex = useCallback(
     (nextQuestionIndex: number) => {
-      if (!activePendingUserInput) {
+      if (!activePendingUserInput || activePendingUserInput.kind === "dialog") {
         return;
       }
       setPendingUserInputQuestionIndexByRequestId((existing) => ({
@@ -5214,7 +5215,7 @@ function ChatViewContent(props: ChatViewProps) {
 
   const onSelectActivePendingUserInputOption = useCallback(
     (questionId: string, optionLabel: string) => {
-      if (!activePendingUserInput) {
+      if (!activePendingUserInput || activePendingUserInput.kind === "dialog") {
         return;
       }
       setPendingUserInputAnswersByRequestId((existing) => {
@@ -5253,7 +5254,7 @@ function ChatViewContent(props: ChatViewProps) {
       expandedCursor: number,
       _cursorAdjacentToMention: boolean,
     ) => {
-      if (!activePendingUserInput) {
+      if (!activePendingUserInput || activePendingUserInput.kind === "dialog") {
         return;
       }
       promptRef.current = value;
@@ -5277,6 +5278,22 @@ function ChatViewContent(props: ChatViewProps) {
       }
     },
     [activePendingUserInput, composerRef],
+  );
+
+  const onChangeActivePendingUserInputDialogDraft = useCallback(
+    (draft: PendingUserInputDraftAnswer) => {
+      if (!activePendingUserInput || activePendingUserInput.kind !== "dialog") {
+        return;
+      }
+      setPendingUserInputAnswersByRequestId((existing) => ({
+        ...existing,
+        [activePendingUserInput.requestId]: {
+          ...existing[activePendingUserInput.requestId],
+          [PENDING_USER_INPUT_DIALOG_DRAFT_ID]: draft,
+        },
+      }));
+    },
+    [activePendingUserInput],
   );
 
   const onAdvanceActivePendingUserInput = useCallback(() => {
@@ -6174,6 +6191,10 @@ function ChatViewContent(props: ChatViewProps) {
                             onChangeActivePendingUserInputCustomAnswer={
                               onChangeActivePendingUserInputCustomAnswer
                             }
+                            onChangeActivePendingUserInputDialogDraft={
+                              onChangeActivePendingUserInputDialogDraft
+                            }
+                            onRespondToUserInput={onRespondToUserInput}
                             onProviderModelSelect={onProviderModelSelect}
                             getModelDisabledReason={getModelDisabledReason}
                             toggleInteractionMode={toggleInteractionMode}

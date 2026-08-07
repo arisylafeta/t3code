@@ -1,8 +1,12 @@
 import type { UserInputQuestion } from "@t3tools/contracts";
+import type { PendingUserInput } from "./session-logic";
+
+export const PENDING_USER_INPUT_DIALOG_DRAFT_ID = "dialog";
 
 export interface PendingUserInputDraftAnswer {
   selectedOptionLabels?: string[];
   customAnswer?: string;
+  confirmed?: boolean;
 }
 
 export interface PendingUserInputProgress {
@@ -117,6 +121,33 @@ export function buildPendingUserInputAnswers(
   }
 
   return answers;
+}
+
+export function buildPendingUserInputResponse(
+  prompt: PendingUserInput,
+  draftAnswers: Record<string, PendingUserInputDraftAnswer>,
+): Record<string, unknown> | null {
+  if (prompt.kind !== "dialog") {
+    return buildPendingUserInputAnswers(prompt.questions, draftAnswers);
+  }
+
+  const draft = draftAnswers[PENDING_USER_INPUT_DIALOG_DRAFT_ID];
+  if (prompt.method === "select") {
+    const value = normalizeSelectedOptionLabels(draft?.selectedOptionLabels)[0];
+    return value === undefined ? null : { value };
+  }
+
+  if (prompt.method === "confirm") {
+    return typeof draft?.confirmed === "boolean" ? { confirmed: draft.confirmed } : null;
+  }
+
+  return {
+    value: draft?.customAnswer !== undefined ? draft.customAnswer : (prompt.prefill ?? ""),
+  };
+}
+
+export function buildPendingUserInputCancellationResponse(): { readonly cancelled: true } {
+  return { cancelled: true };
 }
 
 export function countAnsweredPendingUserInputQuestions(

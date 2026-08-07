@@ -10,6 +10,7 @@ import {
   ProviderDriverKind,
   type ToolLifecycleItemType,
   type UserInputQuestion,
+  type UserInputRequestedPayload,
   type ThreadId,
   type TurnId,
 } from "@t3tools/contracts";
@@ -49,6 +50,12 @@ export const PROVIDER_OPTIONS: Array<{
   {
     value: ProviderDriverKind.make("grok"),
     label: "Grok",
+    available: true,
+    pickerSidebarBadge: "new",
+  },
+  {
+    value: ProviderDriverKind.make("prime"),
+    label: "Prime",
     available: true,
     pickerSidebarBadge: "new",
   },
@@ -112,11 +119,19 @@ export interface PendingApproval {
   detail?: string;
 }
 
-export interface PendingUserInput {
+interface PendingUserInputBase {
   requestId: ApprovalRequestId;
   createdAt: string;
-  questions: ReadonlyArray<UserInputQuestion>;
 }
+
+type PendingUserInputContent =
+  | {
+      kind?: "questions";
+      questions: ReadonlyArray<UserInputQuestion>;
+    }
+  | Extract<UserInputRequestedPayload, { readonly kind: "dialog" }>;
+
+export type PendingUserInput = PendingUserInputBase & PendingUserInputContent;
 
 export interface ActivePlanState {
   createdAt: string;
@@ -483,6 +498,73 @@ function parseUserInputQuestions(
   return parsed.length > 0 ? parsed : null;
 }
 
+function parsePendingUserInputContent(
+  payload: Record<string, unknown> | null,
+): PendingUserInputContent | null {
+  if (payload?.kind !== "dialog") {
+    const questions = parseUserInputQuestions(payload);
+    return questions
+      ? {
+          ...(payload?.kind === "questions" ? { kind: "questions" as const } : {}),
+          questions,
+        }
+      : null;
+  }
+
+  if (typeof payload.title !== "string") {
+    return null;
+  }
+
+  const timeout =
+    typeof payload.timeoutMs === "number" &&
+    Number.isInteger(payload.timeoutMs) &&
+    payload.timeoutMs >= 0
+      ? { timeoutMs: payload.timeoutMs }
+      : {};
+
+  if (payload.method === "select") {
+    if (
+      !Array.isArray(payload.options) ||
+      !payload.options.every((entry) => typeof entry === "string")
+    ) {
+      return null;
+    }
+    return {
+      kind: "dialog",
+      method: "select",
+      title: payload.title,
+      options: payload.options,
+      ...timeout,
+    };
+  }
+
+  if (payload.method === "confirm") {
+    if (typeof payload.message !== "string") {
+      return null;
+    }
+    return {
+      kind: "dialog",
+      method: "confirm",
+      title: payload.title,
+      message: payload.message,
+      ...timeout,
+    };
+  }
+
+  if (payload.method === "input" || payload.method === "editor") {
+    return {
+      kind: "dialog",
+      method: payload.method,
+      title: payload.title,
+      ...(typeof payload.placeholder === "string" ? { placeholder: payload.placeholder } : {}),
+      ...(typeof payload.prefill === "string" ? { prefill: payload.prefill } : {}),
+      ...timeout,
+    };
+  }
+
+  return null;
+}
+
 export function derivePendingUserInputs(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): PendingUserInput[] {
@@ -501,14 +583,14 @@ export function derivePendingUserInputs(
     const detail = payload && typeof payload.detail === "string" ? payload.detail : undefined;
 
     if (activity.kind === "user-input.requested" && requestId) {
-      const questions = parseUserInputQuestions(payload);
-      if (!questions) {
+      const content = parsePendingUserInputContent(payload);
+      if (!content) {
         continue;
       }
       openByRequestId.set(requestId, {
         requestId,
         createdAt: activity.createdAt,
-        questions,
+        ...content,
       });
       continue;
     }

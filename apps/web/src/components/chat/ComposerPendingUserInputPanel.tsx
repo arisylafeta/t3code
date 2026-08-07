@@ -2,7 +2,10 @@ import { type ApprovalRequestId } from "@t3tools/contracts";
 import { memo, useEffect, useEffectEvent, useRef, useState } from "react";
 import { type PendingUserInput } from "../../session-logic";
 import {
+  buildPendingUserInputCancellationResponse,
+  buildPendingUserInputResponse,
   derivePendingUserInputProgress,
+  PENDING_USER_INPUT_DIALOG_DRAFT_ID,
   type PendingUserInputDraftAnswer,
 } from "../../pendingUserInput";
 import { CheckIcon } from "lucide-react";
@@ -15,6 +18,8 @@ interface PendingUserInputPanelProps {
   questionIndex: number;
   onToggleOption: (questionId: string, optionLabel: string) => void;
   onAdvance: () => void;
+  onChangeDialogDraft: (draft: PendingUserInputDraftAnswer) => void;
+  onRespond: (requestId: ApprovalRequestId, answers: Record<string, unknown>) => void;
 }
 
 export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserInputPanel({
@@ -24,21 +29,159 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   questionIndex,
   onToggleOption,
   onAdvance,
+  onChangeDialogDraft,
+  onRespond,
 }: PendingUserInputPanelProps) {
   if (pendingUserInputs.length === 0) return null;
   const activePrompt = pendingUserInputs[0];
   if (!activePrompt) return null;
 
+  const isResponding = respondingRequestIds.includes(activePrompt.requestId);
+  if (activePrompt.kind === "dialog") {
+    return (
+      <ComposerPendingUserInputDialog
+        prompt={activePrompt}
+        isResponding={isResponding}
+        answers={answers}
+        onChangeDraft={onChangeDialogDraft}
+        onRespond={onRespond}
+      />
+    );
+  }
+
   return (
     <ComposerPendingUserInputCard
       key={activePrompt.requestId}
       prompt={activePrompt}
-      isResponding={respondingRequestIds.includes(activePrompt.requestId)}
+      isResponding={isResponding}
       answers={answers}
       questionIndex={questionIndex}
       onToggleOption={onToggleOption}
       onAdvance={onAdvance}
     />
+  );
+});
+
+const ComposerPendingUserInputDialog = memo(function ComposerPendingUserInputDialog({
+  prompt,
+  isResponding,
+  answers,
+  onChangeDraft,
+  onRespond,
+}: {
+  prompt: Extract<PendingUserInput, { readonly kind: "dialog" }>;
+  isResponding: boolean;
+  answers: Record<string, PendingUserInputDraftAnswer>;
+  onChangeDraft: (draft: PendingUserInputDraftAnswer) => void;
+  onRespond: (requestId: ApprovalRequestId, answers: Record<string, unknown>) => void;
+}) {
+  const draft = answers[PENDING_USER_INPUT_DIALOG_DRAFT_ID];
+  const selectedValue = draft?.selectedOptionLabels?.[0];
+  const textValue = draft?.customAnswer ?? ("prefill" in prompt ? (prompt.prefill ?? "") : "");
+  const respond = (response: Record<string, unknown> | null) => {
+    if (response && !isResponding) {
+      onRespond(prompt.requestId, response);
+    }
+  };
+  const actionClassName =
+    "rounded-md border border-border/60 px-3 py-1.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50";
+
+  return (
+    <div className="px-4 py-3 sm:px-5">
+      <div className="mb-2 text-[11px] font-semibold tracking-widest text-muted-foreground/55 uppercase">
+        {prompt.title}
+      </div>
+
+      {prompt.method === "select" ? (
+        <div className="space-y-1.5">
+          {prompt.options.map((option) => {
+            const selected = selectedValue === option;
+            return (
+              <button
+                key={option}
+                type="button"
+                disabled={isResponding}
+                className={cn(
+                  "flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-sm",
+                  selected
+                    ? "border-primary/30 bg-primary/8"
+                    : "border-transparent bg-muted/22 hover:border-border/45 hover:bg-muted/34",
+                )}
+                onClick={() => onChangeDraft({ selectedOptionLabels: [option] })}
+              >
+                <span>{option}</span>
+                {selected ? <CheckIcon className="size-3.5 text-primary" /> : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : prompt.method === "confirm" ? (
+        <p className="text-sm text-foreground/90">{prompt.message}</p>
+      ) : prompt.method === "editor" ? (
+        <textarea
+          value={textValue}
+          placeholder={prompt.placeholder}
+          disabled={isResponding}
+          rows={6}
+          className="min-h-28 w-full resize-y rounded-lg border border-border/60 bg-background/65 px-3 py-2 text-sm outline-none focus:border-primary/40"
+          onChange={(event) => onChangeDraft({ customAnswer: event.currentTarget.value })}
+        />
+      ) : (
+        <input
+          value={textValue}
+          placeholder={prompt.placeholder}
+          disabled={isResponding}
+          className="w-full rounded-lg border border-border/60 bg-background/65 px-3 py-2 text-sm outline-none focus:border-primary/40"
+          onChange={(event) => onChangeDraft({ customAnswer: event.currentTarget.value })}
+        />
+      )}
+
+      <div className="mt-3 flex flex-wrap justify-end gap-2">
+        <button
+          type="button"
+          disabled={isResponding}
+          className={actionClassName}
+          onClick={() => respond(buildPendingUserInputCancellationResponse())}
+        >
+          Cancel
+        </button>
+        {prompt.method === "confirm" ? (
+          <>
+            <button
+              type="button"
+              disabled={isResponding}
+              className={actionClassName}
+              onClick={() => {
+                onChangeDraft({ confirmed: false });
+                respond({ confirmed: false });
+              }}
+            >
+              No
+            </button>
+            <button
+              type="button"
+              disabled={isResponding}
+              className={actionClassName}
+              onClick={() => {
+                onChangeDraft({ confirmed: true });
+                respond({ confirmed: true });
+              }}
+            >
+              Yes
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            disabled={isResponding || (prompt.method === "select" && selectedValue === undefined)}
+            className={cn(actionClassName, "bg-primary text-primary-foreground")}
+            onClick={() => respond(buildPendingUserInputResponse(prompt, answers))}
+          >
+            Submit
+          </button>
+        )}
+      </div>
+    </div>
   );
 });
 
@@ -50,7 +193,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   onToggleOption,
   onAdvance,
 }: {
-  prompt: PendingUserInput;
+  prompt: Exclude<PendingUserInput, { readonly kind: "dialog" }>;
   isResponding: boolean;
   answers: Record<string, PendingUserInputDraftAnswer>;
   questionIndex: number;

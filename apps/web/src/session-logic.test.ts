@@ -346,6 +346,100 @@ describe("derivePendingUserInputs", () => {
 
     expect(derivePendingUserInputs(activities)).toEqual([]);
   });
+
+  it("preserves every dialog variant and removes dialogs resolved by cancel or timeout", () => {
+    const requested = (
+      id: string,
+      createdAt: string,
+      payload: Record<string, unknown>,
+    ): OrchestrationThreadActivity =>
+      makeActivity({
+        id: `user-input-${id}`,
+        createdAt,
+        kind: "user-input.requested",
+        summary: "User input requested",
+        tone: "info",
+        payload: { requestId: id, ...payload },
+      });
+    const activities: OrchestrationThreadActivity[] = [
+      requested("select", "2026-02-23T00:00:01.000Z", {
+        kind: "dialog",
+        method: "select",
+        title: "Choose a runtime",
+        options: ["Fast", "Careful"],
+        timeoutMs: 30_000,
+      }),
+      requested("confirm", "2026-02-23T00:00:02.000Z", {
+        kind: "dialog",
+        method: "confirm",
+        title: "Apply changes",
+        message: "Continue with the selected files?",
+      }),
+      requested("input", "2026-02-23T00:00:03.000Z", {
+        kind: "dialog",
+        method: "input",
+        title: "Branch name",
+        placeholder: "feat/example",
+        prefill: "feat/prime",
+      }),
+      requested("editor", "2026-02-23T00:00:04.000Z", {
+        kind: "dialog",
+        method: "editor",
+        title: "Commit message",
+        prefill: "feat(web): add Prime\n\nKeep the existing seams.",
+      }),
+      requested("cancelled", "2026-02-23T00:00:05.000Z", {
+        kind: "dialog",
+        method: "input",
+        title: "This disappears",
+      }),
+      makeActivity({
+        id: "user-input-cancelled-resolved",
+        createdAt: "2026-02-23T00:00:06.000Z",
+        kind: "user-input.resolved",
+        summary: "User input cancelled",
+        tone: "info",
+        payload: { requestId: "cancelled", answers: { cancelled: true } },
+      }),
+    ];
+
+    expect(derivePendingUserInputs(activities)).toEqual([
+      {
+        requestId: "select",
+        createdAt: "2026-02-23T00:00:01.000Z",
+        kind: "dialog",
+        method: "select",
+        title: "Choose a runtime",
+        options: ["Fast", "Careful"],
+        timeoutMs: 30_000,
+      },
+      {
+        requestId: "confirm",
+        createdAt: "2026-02-23T00:00:02.000Z",
+        kind: "dialog",
+        method: "confirm",
+        title: "Apply changes",
+        message: "Continue with the selected files?",
+      },
+      {
+        requestId: "input",
+        createdAt: "2026-02-23T00:00:03.000Z",
+        kind: "dialog",
+        method: "input",
+        title: "Branch name",
+        placeholder: "feat/example",
+        prefill: "feat/prime",
+      },
+      {
+        requestId: "editor",
+        createdAt: "2026-02-23T00:00:04.000Z",
+        kind: "dialog",
+        method: "editor",
+        title: "Commit message",
+        prefill: "feat(web): add Prime\n\nKeep the existing seams.",
+      },
+    ]);
+  });
 });
 
 describe("deriveActivePlanState", () => {

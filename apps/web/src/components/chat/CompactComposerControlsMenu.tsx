@@ -2,6 +2,7 @@ import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts";
 import { memo, type ReactNode } from "react";
 import { EllipsisIcon, ListTodoIcon } from "lucide-react";
 import { Button } from "../ui/button";
+import type { RuntimeModeOption } from "../../runtimeModeOptions";
 import {
   Menu,
   MenuItem,
@@ -18,6 +19,7 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
   planSidebarLabel: string;
   planSidebarOpen: boolean;
   runtimeMode: RuntimeMode;
+  runtimeModeOptions: readonly RuntimeModeOption[];
   showInteractionModeToggle: boolean;
   traitsMenuContent?: ReactNode;
   onToggleInteractionMode: () => void;
@@ -66,13 +68,18 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
           value={props.runtimeMode}
           onValueChange={(value) => {
             if (!value || value === props.runtimeMode) return;
-            props.onRuntimeModeChange(value as RuntimeMode);
+            const option = props.runtimeModeOptions.find((entry) => entry.mode === value);
+            if (option?.selectable) {
+              props.onRuntimeModeChange(option.mode);
+            }
           }}
         >
-          <MenuRadioItem value="approval-required">Supervised</MenuRadioItem>
-          <MenuRadioItem value="auto-accept-edits">Auto-accept edits</MenuRadioItem>
-          <MenuRadioItem value="auto">Auto</MenuRadioItem>
-          <MenuRadioItem value="full-access">Full access</MenuRadioItem>
+          {props.runtimeModeOptions.map(({ mode, selectable }) => (
+            <MenuRadioItem key={mode} value={mode} disabled={!selectable}>
+              {runtimeModeLabels[mode]}
+              {selectable ? null : " (unsupported; using supervised execution)"}
+            </MenuRadioItem>
+          ))}
         </MenuRadioGroup>
         {props.activePlan ? (
           <>
@@ -89,3 +96,10 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
     </Menu>
   );
 });
+
+const runtimeModeLabels: Record<RuntimeMode, string> = {
+  "approval-required": "Supervised",
+  "auto-accept-edits": "Auto-accept edits",
+  auto: "Auto",
+  "full-access": "Full access",
+};

@@ -1,7 +1,10 @@
+import { ApprovalRequestId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildPendingUserInputAnswers,
+  buildPendingUserInputCancellationResponse,
+  buildPendingUserInputResponse,
   countAnsweredPendingUserInputQuestions,
   derivePendingUserInputProgress,
   findFirstUnansweredPendingUserInputQuestionIndex,
@@ -9,6 +12,7 @@ import {
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
 } from "./pendingUserInput";
+import type { PendingUserInput } from "./session-logic";
 
 const singleSelectQuestion = {
   id: "scope",
@@ -246,5 +250,65 @@ describe("pending user input question progress", () => {
       canAdvance: true,
       isComplete: true,
     });
+  });
+});
+
+describe("dialog user input responses", () => {
+  const dialog = <T extends PendingUserInput>(input: T): T => input;
+
+  it("preserves selections, false confirmations, prefill, custom text, and cancellation", () => {
+    expect(
+      buildPendingUserInputResponse(
+        dialog({
+          requestId: ApprovalRequestId.make("select"),
+          createdAt: "2026-08-07T00:00:00.000Z",
+          kind: "dialog",
+          method: "select",
+          title: "Runtime",
+          options: ["Fast", "Careful"],
+        }),
+        { dialog: { selectedOptionLabels: ["Careful"] } },
+      ),
+    ).toEqual({ value: "Careful" });
+    expect(
+      buildPendingUserInputResponse(
+        dialog({
+          requestId: ApprovalRequestId.make("confirm"),
+          createdAt: "2026-08-07T00:00:00.000Z",
+          kind: "dialog",
+          method: "confirm",
+          title: "Continue",
+          message: "Apply changes?",
+        }),
+        { dialog: { confirmed: false } },
+      ),
+    ).toEqual({ confirmed: false });
+    expect(
+      buildPendingUserInputResponse(
+        dialog({
+          requestId: ApprovalRequestId.make("input"),
+          createdAt: "2026-08-07T00:00:00.000Z",
+          kind: "dialog",
+          method: "input",
+          title: "Branch",
+          prefill: " feat/prime ",
+        }),
+        {},
+      ),
+    ).toEqual({ value: " feat/prime " });
+    expect(
+      buildPendingUserInputResponse(
+        dialog({
+          requestId: ApprovalRequestId.make("editor"),
+          createdAt: "2026-08-07T00:00:00.000Z",
+          kind: "dialog",
+          method: "editor",
+          title: "Message",
+          prefill: "ignored after editing",
+        }),
+        { dialog: { customAnswer: "feat(web): Prime\n\nExact body.\n" } },
+      ),
+    ).toEqual({ value: "feat(web): Prime\n\nExact body.\n" });
+    expect(buildPendingUserInputCancellationResponse()).toEqual({ cancelled: true });
   });
 });
